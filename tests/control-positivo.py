@@ -171,7 +171,8 @@ def destino(tmp):
     fallos = sorted(l.strip() for l in r.stdout.splitlines() if l.strip().startswith("❌"))
     esperados = sorted(["❌ gh pr merge desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)",
                         "❌   y el motivo dice qué hacer (esperaba deny con «rompelo init»)",
-                        "❌ git push origin main desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)"])
+                        "❌ git push origin main desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)",
+                        "❌ checkout sin alistar en inglés (esperaba deny con «but this tree is not»)"])
     print(f"1 mutación del destino confirmada; batería PASS={pasa} FAIL={falla}")
     if r.returncode == 0 and falla == 0 and pasa > 0:
         return 0

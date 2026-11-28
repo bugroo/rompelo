@@ -234,7 +234,7 @@ allowlist las rutas que ya no existen (worktrees borrados).
 | `tests/instrumento-test.sh` | 26 distinciones | `es_bloqueo` de `lib.sh` acepta cualquier JSON → 2 fallos exactos |
 | `tests/portabilidad-test.sh` | 19 | el estado del repo se nombra por carpeta y no por ruta → 3 fallos exactos |
 | `tests/ocr-review-test.sh` | 22 (+5 de effort/presupuesto) | tope anulado |
-| `tests/rompelo-destino-test.sh` | 74 | un checkout sin alistar de un repo alistado pasa → 3 fallos exactos. Contra el binario de main (a76bd76): 54 fallos |
+| `tests/rompelo-destino-test.sh` | 74 | un checkout sin alistar de un repo alistado pasa → 4 fallos exactos. Contra el binario de main (a76bd76): 54 fallos |
 | `tests/cruce-hooks-entrega.sh` | cruce adaptador → binario con payloads reales, también `gh pr merge -R` desde fuera; visto ROTO contra el binario anterior | |
 
 Las baterías anteriores fijan `{"defecto":"turno"}` y `{"segunda_pasada":"texto"}` en su `ROMPELO_HOME`
