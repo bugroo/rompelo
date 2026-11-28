@@ -16,6 +16,10 @@ J
 R="$T/repo"; mkdir -p "$R/src"; cd "$R" || exit 2
 git init -q && git config user.email t@t && git config user.name t
 echo a > src/a.txt && git add -A && git commit -qm base
+# Un remoto como el de cualquier repo de verdad. Sin él `git push` va a un «origin» que no está en el config y la
+# puerta lo niega por destino indeterminado (INC-2026-0052, caso propio en rompelo-destino-test.sh); una ruta local
+# no da owner/repo, así que aquí solo se juzga el contrato de este árbol, que es lo que mide esta batería.
+git init -q --bare "$T/remoto.git" && git remote add origin "$T/remoto.git"
 
 # pretool <agente> <sid> <tool> <comando> [cwd] → salida del hook PreToolUse
 pretool() { python3 - "$2" "${5:-$R}" "$3" "$4" <<'PY' | invocar hook "$1"

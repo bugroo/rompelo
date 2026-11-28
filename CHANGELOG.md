@@ -14,7 +14,9 @@ no verificado de cada versión está en el relevo enlazado.
   destino indeterminado en algo que se ejecuta → deny. Solo AÑADE denegaciones: lo que hoy se niega se sigue negando.
   Batería `tests/rompelo-destino-test.sh` (`rompelo.destino-tests`), 74 casos, 54 en rojo contra el binario anterior,
   8 mutaciones vistas en rojo; `tests/cruce-hooks-entrega.sh` vuelve a pasar (pedía `git commit` como entrega desde
-  el 28-10) y cruza también el caso desde fuera. +3 a +6 ms por orden corriente.
+  el 28-10) y cruza también el caso desde fuera. +3 a +6 ms por orden corriente. Un `git push` en un repo sin ningún
+  remoto va a un `origin` que no está en el config y se niega por indeterminado (git tampoco publicaría nada); la
+  batería de disparo, cuyo repo de prueba no tenía remoto, lleva ahora uno local.
 
 - **16-11-2026 · cada repo dice dónde están sus pruebas.** `.rompelo/pruebas.json` (`{"pruebas_glob": [...]}`,
   versionado) se suma a las rutas de prueba de siempre; antes había que escribir `pruebas_glob` a mano en cada contrato

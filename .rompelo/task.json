@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "DESTINO-ENTREGA",
-  "estado": "abierta",
+  "estado": "cerrada",
   "base": "a76bd76db275b96bb95c19bdb49cb20288929dd1",
   "descripcion": "la puerta juzga el repositorio de destino de la entrega, no solo el cwd (INC-2026-0052)",
   "scope_paths": [
@@ -10,6 +10,7 @@
     "config/obliga.json",
     "checks/registry.json",
     "tests/rompelo-destino-test.sh",
+    "tests/rompelo-disparo-test.sh",
     "tests/cruce-hooks-entrega.sh",
     "tests/control-positivo.py",
     ".github/workflows/ci.yml",
@@ -31,5 +32,26 @@
   "toca_junta": true,
   "exige_prueba_en_diff": true,
   "hallazgos": [],
-  "_ayuda": "No se edita a mano: `rompelo hallazgo <id> confirmado|rechazado|aceptado …`, `rompelo afirmar …`, `rompelo revisar --revisado|--saltado|--hallazgo …`. Lo concede código, no el modelo."
+  "_ayuda": "No se edita a mano: `rompelo hallazgo <id> confirmado|rechazado|aceptado …`, `rompelo afirmar …`, `rompelo revisar --revisado|--saltado|--hallazgo …`. Lo concede código, no el modelo.",
+  "obligaciones_efectivas": {
+    "nivel": 0,
+    "nivel_desde": null,
+    "perfiles": [],
+    "permisos": [],
+    "checks": [
+      "rompelo.tests",
+      "rompelo.observe-tests",
+      "rompelo.disparo-tests",
+      "rompelo.destino-tests",
+      "rompelo.obliga-tests",
+      "rompelo.revisar-tests",
+      "rompelo.portabilidad-tests",
+      "rompelo.instrumento-tests"
+    ],
+    "toca_junta": true,
+    "toca_exterior": false,
+    "exige_prueba_en_diff": true,
+    "obliga": {},
+    "fecha": "2026-11-28T18:42:23+00:00"
+  }
 }
