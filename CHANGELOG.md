@@ -5,6 +5,17 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **28-11-2026 · la puerta juzga el destino de la entrega, no solo el cwd (INC-2026-0052).** El 27-11 `gh pr merge 384
+  -R bugroo/claveon`, lanzado fuera del repo, pasó sin contrato. Ahora PreToolUse lee la orden como la shell y juzga
+  además el repo al que entrega: `-R`/`--repo`, URL del PR, `gh api repos/…` (nuevo en `entrega`: PUT/POST/PATCH a
+  pulls/N/merge, merges, merge-upstream, git/refs/heads/main, contents/, y las mutaciones de graphql), `GH_REPO`, el
+  remoto de `git push`, `git -C`, `--git-dir`/`--work-tree`, `GIT_DIR`, `cd`, subshells y envoltorios. Checkout sin
+  alistar de un repo alistado → deny con `rompelo init`; fuera de cualquier checkout → deny que no adivina el worktree;
+  destino indeterminado en algo que se ejecuta → deny. Solo AÑADE denegaciones: lo que hoy se niega se sigue negando.
+  Batería `tests/rompelo-destino-test.sh` (`rompelo.destino-tests`), 74 casos, 54 en rojo contra el binario anterior,
+  8 mutaciones vistas en rojo; `tests/cruce-hooks-entrega.sh` vuelve a pasar (pedía `git commit` como entrega desde
+  el 28-10) y cruza también el caso desde fuera. +3 a +6 ms por orden corriente.
+
 - **16-11-2026 · cada repo dice dónde están sus pruebas.** `.rompelo/pruebas.json` (`{"pruebas_glob": [...]}`,
   versionado) se suma a las rutas de prueba de siempre; antes había que escribir `pruebas_glob` a mano en cada contrato
   de claveon-admin, cuyas pruebas de pantalla son `scripts/qa/ui/*-e2e.mjs`. Sin fichero, exactamente lo de antes;

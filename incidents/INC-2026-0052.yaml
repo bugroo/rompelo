@@ -1,0 +1,15 @@
+id: INC-2026-0052
+titulo: "`gh pr merge 384 -R bugroo/claveon` lanzado fuera del repo pasó la puerta sin contrato: el PreToolUse juzgaba el cwd, no el destino"
+fecha: 2026-11-27
+fuente: "ClaveON, 27-11-2026 (memoria «PUERTA DE ROMPELO DEPENDE DEL CWD»): un merge a main con -R desde un directorio que no era un checkout del repo; arreglo autorizado por José (D-MET-37), encargo 222 del Lead"
+tipo: herramienta
+evidencia_verde: "ningún deny: `cmd_hook` salía con `if not root: return 0` antes de mirar la orden, y dentro de un repo solo se juzgaba el del cwd. Medido el 28-11 con el binario de main: 54 de 74 casos de la batería nueva pasaban"
+lo_que_faltaba: "leer la orden como la ejecutaría la shell y juzgar su destino (-R, URL, gh api repos/…, GH_REPO, remoto del push, git -C, --git-dir, GIT_DIR, cd, envoltorios); un guardián protege la vía por la que mira, y el cwd era una de nueve"
+gate: pretooluse-destino
+gate_descripcion: "`hook_pretool` suma al juicio de siempre el del repositorio de destino (`entregas_por_destino` + `decidir_destino`): árbol alistado → su contrato; checkout sin alistar de un repo alistado → niega con `rompelo init`; fuera de cualquier checkout → niega sin adivinar el worktree; destino indeterminado en algo que se ejecuta → niega"
+existe_hoy: "sí"
+spike_cubre: "no"
+regresion: "tests/rompelo-destino-test.sh (74 casos, 54 en rojo contra a76bd76) y tests/cruce-hooks-entrega.sh «gh pr merge -R desde fuera»"
+clase: T
+senal_al_stop: "ninguna"
+disparador: "una entrega con el destino en la orden (-R, URL, -C, cd…) lanzada desde un cwd que no es el árbol alistado del repo"

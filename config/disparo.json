@@ -4,6 +4,8 @@
   "entrega": [
     "(^|[;&|(]\\s*)gh\\s+pr\\s+merge\\b",
     "(^|[;&|(]\\s*)git\\s+(-C\\s+\\S+\\s+)?push\\b[^;&|]*\\b(main|master)\\b",
+    "(^|[;&|(]\\s*)gh\\s+api\\b(?=.*(\\s-X\\s*|\\s--method[\\s=]+)(PUT|POST|PATCH)\\b|.*\\s(-f|-F|--field|--raw-field|--input)[\\s=]).*(^|\\s)/?repos/[^/\\s]+/[^/\\s]+/(pulls/[^/\\s]+/merge|merges|merge-upstream|git/refs/heads/(main|master)\\b|contents/)",
+    "(^|[;&|(]\\s*)gh\\s+api\\s+graphql\\b.*\\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|updateRef|updateRefs|createCommitOnBranch)\\b",
     "\\bwrangler\\s+(deploy|publish|pages\\s+deploy|versions\\s+upload)\\b",
     "scripts?/desplegar",
     "(^|[;&|(]\\s*)(bash|sh)\\s+\\S*deploy",

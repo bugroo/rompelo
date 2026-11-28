@@ -143,6 +143,44 @@ def disparo(tmp):
     return 2
 
 
+def destino(tmp):
+    """La batería del destino (tests/rompelo-destino-test.sh, INC-2026-0052) contra un binario que deja pasar una entrega
+    lanzada desde un checkout SIN alistar de un repo alistado: tiene que fallar exactamente en esos tres casos."""
+    original = RAIZ / "bin/rompelo"
+    texto = original.read_text(encoding="utf-8")
+    antes = "    if arbol and slugs_de_arbol(arbol) & S:\n        return \"niega\""
+    despues = "    if arbol and slugs_de_arbol(arbol) & S:\n        return \"pasa\", None  # mutación de control positivo\n        return \"niega\""
+    if texto.count(antes) != 1:
+        print("no pude aplicar exactamente una mutación del destino; no cuenta como hallazgo")
+        return 2
+    mutante = tmp / "rompelo-mutante"
+    mutante.write_text(texto.replace(antes, despues, 1), encoding="utf-8")
+    mutante.chmod(original.stat().st_mode)
+    aplicado = mutante.read_text(encoding="utf-8")
+    assert aplicado.count(despues) == 1 and aplicado != texto
+    r = correr(["bash", str(RAIZ / "tests/rompelo-destino-test.sh")],
+               env=dict(os.environ, ROMPELO_BIN=str(mutante)), cwd=str(RAIZ))
+    resumen = re.findall(r"^PASS=(\d+) FAIL=(\d+) ROTOS=(\d+)$", r.stdout, re.M)
+    if len(resumen) != 1:
+        print("la batería no completó su recuento; instrumento no verificado")
+        return 2
+    pasa, falla, rotos = map(int, resumen[0])
+    if rotos:
+        print(f"la batería vio {rotos} invocación(es) del hook rotas: instrumento no verificado")
+        return 2
+    fallos = sorted(l.strip() for l in r.stdout.splitlines() if l.strip().startswith("❌"))
+    esperados = sorted(["❌ gh pr merge desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)",
+                        "❌   y el motivo dice qué hacer (esperaba deny con «rompelo init»)",
+                        "❌ git push origin main desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)"])
+    print(f"1 mutación del destino confirmada; batería PASS={pasa} FAIL={falla}")
+    if r.returncode == 0 and falla == 0 and pasa > 0:
+        return 0
+    if r.returncode == 1 and falla == len(esperados) and pasa > 0 and fallos == esperados:
+        return 1
+    print("el fallo no es exclusivamente el del destino esperado; no cuenta como control detectado")
+    return 2
+
+
 def obliga(tmp):
     """La batería de obliga contra un binario en el que TODA regla aplica aunque ninguna ruta cambiada case:
     tiene que fallar exactamente en los tres casos que exigen que una regla sin ruta no añada nada."""
@@ -338,9 +376,9 @@ def portabilidad(tmp):
 
 
 def main():
-    modos = {"sin-var-pegada": variable_pegada, "gate": gate, "ocr-review": ocr_review, "disparo": disparo, "obliga": obliga, "revisar": revisar, "observe": observe, "instrumento": instrumento, "portabilidad": portabilidad}
+    modos = {"sin-var-pegada": variable_pegada, "gate": gate, "ocr-review": ocr_review, "disparo": disparo, "destino": destino, "obliga": obliga, "revisar": revisar, "observe": observe, "instrumento": instrumento, "portabilidad": portabilidad}
     if len(sys.argv) != 2 or sys.argv[1] not in modos:
-        print("uso: control-positivo.py sin-var-pegada|gate|ocr-review|disparo|obliga|revisar|observe|instrumento|portabilidad", file=sys.stderr)
+        print("uso: control-positivo.py sin-var-pegada|gate|ocr-review|disparo|destino|obliga|revisar|observe|instrumento|portabilidad", file=sys.stderr)
         return 2
     try:
         with tempfile.TemporaryDirectory(prefix="rompelo-positivo-") as d:

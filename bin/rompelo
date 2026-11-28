@@ -27,6 +27,25 @@ TOPE_BLOQUEOS = 3
 # Idioma de los mensajes del gate y del observador: ROMPELO_LANG=en, o "idioma": "en" en config/observacion.json.
 # Las claves son las plantillas en español; el informe de cierre sigue en español.
 EN = {
+    "no sé en qué directorio corre (un `cd` con variable)": "I do not know which directory it runs in (a `cd` with a variable)",
+    "entrega a {s}, que está alistado, y la orden no corre en ningún checkout suyo (corre en {c}). Hay {n} árbol(es) de {s} alistados y no adivino cuál vale: lánzala desde el worktree que tiene el contrato cerrado.": "it delivers to {s}, which is enrolled, and the command does not run in any checkout of it (it runs in {c}). {s} has {n} enrolled tree(s) and I do not guess which one counts: run it from the worktree whose contract is closed.",
+    "`gh` corre en otra máquina (ssh) sin -R: el repositorio es el de allí": "`gh` runs on another machine (ssh) without -R: the repository is the one over there",
+    "`gh` sin -R fuera de un repositorio git": "`gh` without -R outside a git repository",
+    "el -C/--git-dir/--work-tree de git lleva una variable": "git's -C/--git-dir/--work-tree holds a variable",
+    "git corre en otra máquina (ssh): el repositorio es el de allí": "git runs on another machine (ssh): the repository is the one over there",
+    "no sé en qué directorio corre git (un `cd` o un -C con variable)": "I do not know which directory git runs in (a `cd` or -C with a variable)",
+    "git fuera de un repositorio": "git outside a repository",
+    "{a} es un checkout de {s}, que está alistado, pero este árbol no lo está: no tiene contrato. Abre uno aquí (`rompelo init`, `rompelo check`, `rompelo close`) o lanza la entrega desde el worktree de {s} que tiene el contrato cerrado.": "{a} is a checkout of {s}, which is enrolled, but this tree is not: it has no contract. Open one here (`rompelo init`, `rompelo check`, `rompelo close`) or run the delivery from the worktree of {s} whose contract is closed.",
+    "rompelo falló al buscar el destino de esta entrega ({exc}); una entrega que no puedo atribuir no pasa.": "rompelo failed while finding the destination of this delivery ({exc}); a delivery I cannot attribute does not pass.",
+    "la ruta de `gh api` lleva una variable": "the `gh api` path holds a variable",
+    "`gh api graphql` nombra el pull request por su id global: el repositorio no sale de la orden": "`gh api graphql` names the pull request by its global id: the repository does not come out of the command",
+    "el -R/--repo lleva una variable": "-R/--repo holds a variable",
+    "no entiendo el -R/--repo «{r}»": "I do not understand -R/--repo \"{r}\"",
+    "el remoto del push lleva una variable": "the push remote holds a variable",
+    "el remoto «{r}» no está en el config del repositorio": "remote \"{r}\" is not in the repository config",
+    "no sé a qué repositorio entrega: {m}. Una entrega que no puedo atribuir no pasa: escribe el destino literal (sin variables) o lánzala desde el árbol del repositorio.": "I do not know which repository it delivers to: {m}. A delivery I cannot attribute does not pass: write the destination literally (no variables) or run it from the repository's tree.",
+    "[rompelo] Este comando ENTREGA (publica: merge, push a main, despliegue) y la puerta no puede juzgar su destino:\n": "[rompelo] This command DELIVERS (publishes: merge, push to main, deploy) and the gate cannot judge its destination:\n",
+    "es el repositorio de destino de la orden: {r}": "it is the command's destination repository: {r}",
     "[rompelo · Codex] {n} ejecuciones con código NO VERIFICADO; cobertura del observador incompleta. No cuentan como checks verdes.": "[rompelo · Codex] {n} executions have UNVERIFIED exit status; observer coverage is incomplete. They do not count as green checks.",
     "[rompelo · Codex] No se pudo reconciliar el observador; códigos NO VERIFICADOS.": "[rompelo · Codex] Observer reconciliation failed; exit statuses are UNVERIFIED.",
     "[rompelo] La tarea {tid} NO puede darse por terminada ({n}/{tope}):\n": "[rompelo] Task {tid} cannot be marked done ({n}/{tope}):\n",
@@ -3097,6 +3116,9 @@ ENTREGA_DEFECTO = [
     r"\b(pnpm|npm|yarn)\s+(run\s+)?(deploy|publish|release)\b", r"\bcargo\s+publish\b", r"docker\s+compose\s+up\b",
     r"\bsystemctl\s+(restart|reload)\b", r"\bkubectl\s+apply\b", r"\bterraform\s+apply\b", r"\bfly\s+deploy\b",
     r"\bvercel\s+(deploy|--prod)\b", r"\bnetlify\s+deploy\b",
+] + [  # gh api que publica (28-11-2026, INC-2026-0052): mismas dos expresiones que config/disparo.json
+    r"(^|[;&|(]\s*)gh\s+api\b(?=.*(\s-X\s*|\s--method[\s=]+)(PUT|POST|PATCH)\b|.*\s(-f|-F|--field|--raw-field|--input)[\s=]).*(^|\s)/?repos/[^/\s]+/[^/\s]+/(pulls/[^/\s]+/merge|merges|merge-upstream|git/refs/heads/(main|master)\b|contents/)",
+    r"(^|[;&|(]\s*)gh\s+api\s+graphql\b.*\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|updateRef|updateRefs|createCommitOnBranch)\b",
 ]
 CIERRE_DEFECTO = [
     r"^\s*(termina|terminar|terminamos|cierra|cerrar|cerramos|finaliza|finalizar|entrega|entregar|despliega|desplegar|sube|subir|súbelo|publica|publicar|commitea|commit|push|deploy|ship|finish|finalize|wrap\s+up|close\s+(it|this|the\s+task)|release)\b",
@@ -3252,6 +3274,880 @@ def alistado(root):
         return None, _("no puedo leer la allowlist ({exc}): no sé si este repo está alistado. Arréglala o quítala; hasta entonces no doy ninguna tarea por terminada.", exc=str(exc))
 
 
+# ── destino de la entrega (INC-2026-0052, 28-11-2026) ────────────────────────────────────────────────────────
+# Hasta el 28-11-2026 la puerta juzgaba el repo del cwd de la sesión, y solo ese: `gh pr merge 384 -R bugroo/claveon`
+# lanzado fuera del repositorio pasó sin contrato (27-11). Un guardián protege la vía por la que mira, y aquí había
+# más vías que el cwd: `-R`, una URL, `gh api repos/…`, `git -C`, `--git-dir`, `cd x && …`, `GH_REPO`, `GIT_DIR`.
+# Ahora la orden se lee como la leería la shell (palabras, comillas, `$(…)`, `bash -c`, `eval`, envoltorios) y
+# se juzga además el repositorio de DESTINO. Esto solo AÑADE denegaciones: el juicio de siempre sobre el repo
+# del cwd sigue igual, y la clasificación por tramos (falla cerrado) también. Sin red: remotos y rama salen de
+# los ficheros de git (config, HEAD), nunca de `gh` ni de `git ls-remote`.
+
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+ENV_DE_DESTINO = ("GH_REPO", "GIT_DIR", "GIT_WORK_TREE", "HOME")
+_OPS_SHELL = ("&&", "||", ";;", "|&")
+
+
+def _lexar(src):
+    """Tokens de una orden de shell: ("op", x) · ("w", partes) · ("redir", op) · ["here", cuerpo].
+    partes = [("l", literal) | ("v", nombre) | ("s", fuente de un `$(…)`) | ("d", crudo que no se resuelve)].
+    Tolerante: una comilla sin cerrar llega hasta el final, como texto (la shell daría error; aquí no se adivina)."""
+    toks, pend = [], []
+    estado = {"w": None}
+    n = len(src)
+
+    def cerrar():
+        if estado["w"] is not None:
+            toks.append(("w", estado["w"]))
+            estado["w"] = None
+
+    def lit(t):
+        w = estado["w"] if estado["w"] is not None else []
+        if w and w[-1][0] == "l":
+            w[-1] = ("l", w[-1][1] + t)
+        else:
+            w.append(("l", t))
+        estado["w"] = w
+
+    def parte(p):
+        w = estado["w"] if estado["w"] is not None else []
+        w.append(p)
+        estado["w"] = w
+
+    def cierre_de(i):
+        """Índice del `)` que cierra el `(` de src[i], saltando comillas y paréntesis anidados."""
+        prof, j = 0, i
+        while j < n:
+            c = src[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "'":
+                k = src.find("'", j + 1)
+                j = n if k < 0 else k + 1
+                continue
+            if c == '"':
+                j += 1
+                while j < n and src[j] != '"':
+                    j += 2 if src[j] == "\\" else 1
+                j += 1
+                continue
+            if c == "(":
+                prof += 1
+            elif c == ")":
+                prof -= 1
+                if prof == 0:
+                    return j
+            j += 1
+        return n
+
+    def dolar(i):
+        """`$…` o `` `…` `` en src[i]: devuelve el índice siguiente y deja la parte en la palabra."""
+        if src[i] == "`":
+            j = i + 1
+            while j < n and src[j] != "`":
+                j += 2 if src[j] == "\\" else 1
+            parte(("s", src[i + 1:j]))
+            return j + 1
+        if src.startswith("$((", i):
+            j = cierre_de(i + 1)
+            parte(("d", src[i:j + 1]))
+            return j + 1
+        if src.startswith("$(", i):
+            j = cierre_de(i + 1)
+            parte(("s", src[i + 2:j]))
+            return j + 1
+        if src.startswith("${", i):
+            j = src.find("}", i)
+            j = n - 1 if j < 0 else j
+            cuerpo = src[i + 2:j]
+            m = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", cuerpo)
+            parte(("v", cuerpo) if m else ("d", src[i:j + 1]))
+            return j + 1
+        m = re.match(r"[A-Za-z_][A-Za-z0-9_]*", src[i + 1:])
+        if m:
+            parte(("v", m.group(0)))
+            return i + 1 + m.end()
+        if i + 1 < n and src[i + 1] in "@*#?$!-0123456789":
+            parte(("d", src[i:i + 2]))
+            return i + 2
+        lit("$")
+        return i + 1
+
+    i = 0
+    while i < n:
+        c = src[i]
+        if c == "\n":
+            cerrar()
+            for delim, tabs, ref in pend:  # cuerpos de heredoc: las líneas hasta el delimitador van al `<<` que los abrió
+                cuerpo = []
+                while i < n:
+                    j = src.find("\n", i + 1)
+                    j = n if j < 0 else j
+                    linea = src[i + 1:j]
+                    i = j
+                    if (linea.lstrip("\t") if tabs else linea) == delim:
+                        break
+                    cuerpo.append(linea)
+                ref[1] = "\n".join(cuerpo)
+            pend = []
+            toks.append(("op", ";"))
+            i += 1
+            continue
+        if c in " \t\r":
+            cerrar()
+            i += 1
+            continue
+        if c == "#" and estado["w"] is None:
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if c == "\\":
+            if src[i + 1:i + 2] != "\n":
+                lit(src[i + 1:i + 2])
+            i += 2
+            continue
+        if c == "'":
+            j = src.find("'", i + 1)
+            j = n if j < 0 else j
+            lit(src[i + 1:j])
+            i = j + 1
+            continue
+        if c == '"':
+            lit("")
+            i += 1
+            while i < n and src[i] != '"':
+                d = src[i]
+                if d == "\\" and i + 1 < n and src[i + 1] in '"\\$`\n':
+                    if src[i + 1] != "\n":
+                        lit(src[i + 1])
+                    i += 2
+                elif d in "$`":
+                    i = dolar(i)
+                else:
+                    lit(d)
+                    i += 1
+            i += 1
+            continue
+        if c in "$`":
+            i = dolar(i)
+            continue
+        if c in "<>" and src[i + 1:i + 2] == "(":  # sustitución de proceso: se ejecuta
+            j = cierre_de(i + 1)
+            parte(("s", src[i + 2:j]))
+            i = j + 1
+            continue
+        if c in ";&|()":
+            cerrar()
+            dos = src[i:i + 2]
+            if dos in _OPS_SHELL:
+                toks.append(("op", {"|&": "|", ";;": ";"}.get(dos, dos)))
+                i += 2
+            elif dos == "&>":
+                toks.append(("redir", ">"))
+                i += 3 if src[i + 2:i + 3] == ">" else 2
+            else:
+                toks.append(("op", c))
+                i += 1
+            continue
+        if c in "<>":
+            w = estado["w"]
+            if w is not None and len(w) == 1 and w[0][0] == "l" and w[0][1].isdigit():
+                estado["w"] = None  # `2>&1`: el número es del descriptor, no una palabra
+            cerrar()
+            if src.startswith("<<<", i):
+                toks.append(("redir", "<<<"))
+                i += 3
+                continue
+            if src.startswith("<<", i):
+                i += 2
+                tabs = src[i:i + 1] == "-"
+                i += tabs
+                while i < n and src[i] in " \t":
+                    i += 1
+                m = re.match(r"""(['"]?)([^\s;&|()<>'"]+)\1""", src[i:])
+                if m:
+                    ref = ["here", ""]  # se rellena al llegar al salto de línea; queda en el sitio del `<<`
+                    toks.append(ref)
+                    pend.append((m.group(2), tabs, ref))
+                    i += m.end()
+                continue
+            m = re.match(r">>|>&|<&|>\||<>|>|<", src[i:])
+            toks.append(("redir", m.group(0)))
+            i += m.end()
+            continue
+        lit(c)
+        i += 1
+    cerrar()
+    return toks
+
+
+def _expandir(partes, ctx, prof, out):
+    """(texto, dinámico): una palabra con sus variables resueltas si se conocen. Un `$(…)` se analiza como orden
+    ejecutada (lo que haga dentro también cuenta) y deja la palabra como dinámica."""
+    texto, dyn = [], False
+    for k, v in partes:
+        if k == "l":
+            texto.append(v)
+        elif k == "v":
+            val = ctx["vars"].get(v, ctx["env"].get(v))
+            if val is None:
+                dyn = True
+                texto.append("$" + v)
+            else:
+                texto.append(val)
+        elif k == "s":
+            _analizar(v, dict(ctx, env=dict(ctx["env"]), vars=dict(ctx["vars"])), prof + 1, out)
+            dyn = True
+            texto.append("$(…)")
+        else:
+            dyn = True
+            texto.append(v)
+    return "".join(texto), dyn
+
+
+def _ruta(p, cwd):
+    """Ruta absoluta de `p` visto desde `cwd`, o None si no se sabe (cwd desconocido o remoto)."""
+    p = os.path.expanduser(p)
+    if os.path.isabs(p):
+        return os.path.normpath(p)
+    if not cwd or cwd == "REMOTO":
+        return None
+    return os.path.normpath(os.path.join(cwd, p))
+
+
+def _analizar(src, ctx, prof, out):
+    """Recorre una orden de shell en el orden en que se ejecuta y deja en out["ejecs"] cada programa que de verdad
+    corre, con su argv expandido y el cwd y el entorno que tendría. `cd` cambia el cwd de lo que sigue; `( … )` y
+    las tuberías no lo propagan hacia fuera."""
+    if prof > 8:
+        out["opacas"].append("anidación de más de 8 niveles")
+        return
+    pila, tubo, cmd = [], [], {"w": [], "redir": None, "here": []}
+
+    def fin(op):
+        nonlocal cmd, tubo
+        if cmd["w"] or cmd["here"]:
+            tubo.append(cmd)
+        cmd = {"w": [], "redir": None, "here": []}
+        if op == "|":
+            return
+        if len(tubo) == 1:
+            _comando(tubo[0], ctx, prof, out)
+        else:
+            for c in tubo:  # cada miembro de una tubería corre en su propia subshell
+                _comando(c, dict(ctx, env=dict(ctx["env"]), vars=dict(ctx["vars"])), prof, out)
+        tubo = []
+
+    for tok in _lexar(src) + [("op", ";")]:
+        if tok[0] == "w":
+            if cmd["redir"] == "<<<":
+                cmd["here"].append(_expandir(tok[1], ctx, prof, out)[0])
+                cmd["redir"] = None
+            elif cmd["redir"]:
+                _expandir(tok[1], ctx, prof, out)  # el destino de una redirección no es un argumento
+                cmd["redir"] = None
+            else:
+                cmd["w"].append(tok[1])
+        elif tok[0] == "redir":
+            cmd["redir"] = tok[1]
+        elif tok[0] == "here":
+            cmd["here"].append(tok[1])
+        else:
+            op = tok[1]
+            if op == "(":
+                fin(";")
+                pila.append(ctx)
+                ctx = dict(ctx, env=dict(ctx["env"]), vars=dict(ctx["vars"]))
+            elif op == ")":
+                fin(";")
+                if pila:
+                    ctx = pila.pop()
+            else:
+                fin(op)
+
+
+_ENV_OPC_VALOR = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
+_SUDO_OPC_VALOR = {"-u", "-g", "-U", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "--user", "--group", "--chdir", "--host", "--prompt", "--role", "--type", "--command-timeout", "--other-user", "--close-from"}
+_ENVOLTORIOS = {  # programa → opciones que llevan valor (lo demás que empieza por - es un interruptor)
+    "command": set(), "builtin": set(), "exec": {"-a"}, "nohup": set(), "time": set(), "nice": {"-n", "--adjustment"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"}, "stdbuf": {"-i", "-o", "-e"}, "ionice": {"-c", "-n", "-p"},
+    "caffeinate": {"-t", "-w"}, "doas": {"-u", "-C"}, "chronic": set(), "unbuffer": set(),
+    "xargs": {"-I", "-i", "-n", "-P", "-L", "-l", "-d", "-E", "-e", "-s", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file", "--replace"},
+    "watch": {"-n", "--interval", "-d"}, "flock": {"-w", "--timeout", "-E", "--conflict-exit-code"},
+}
+_SSH_OPC_VALOR = set("-b -c -D -E -e -F -I -i -J -L -l -m -O -o -p -Q -R -S -W -w -B".split())
+
+
+def _comando(cmd, ctx, prof, out):
+    palabras = cmd["w"]
+    # asignaciones delante: VAR=valor sin comillas en el nombre
+    asign = {}
+    while palabras and palabras[0] and palabras[0][0][0] == "l" and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", palabras[0][0][1]):
+        nombre, _, resto = palabras[0][0][1].partition("=")
+        texto, dyn = _expandir([("l", resto)] + list(palabras[0][1:]), ctx, prof, out)
+        asign[nombre] = None if dyn else texto
+        palabras = palabras[1:]
+    if not palabras:
+        for k, v in asign.items():  # sin programa: variables de la shell (no se exportan solas)
+            if v is None:
+                ctx["vars"].pop(k, None)
+                ctx["dyn"].add(k)
+            else:
+                ctx["vars"][k] = v
+        return
+    argv = [_expandir(w, ctx, prof, out) for w in palabras]
+    env = dict(ctx["env"])
+    for k, v in asign.items():
+        if v is None:
+            env.pop(k, None)
+            ctx["dyn"].add(k)
+        else:
+            env[k] = v
+    _ejecutar(argv, dict(ctx, env=env), cmd["here"], prof, out, ctx)
+
+
+def _ejecutar(argv, ctx, here, prof, out, ctx_shell=None):
+    """argv = [(texto, dinámico)] de UN programa. Quita envoltorios, sigue `bash -c`, `eval`, `ssh`, `find -exec`,
+    aplica `cd` y `export` al contexto de la shell (ctx_shell) y deja lo demás en out["ejecs"]."""
+    while argv and argv[0][0] in ("{", "}", "!", "then", "do", "else", "elif", "if", "while", "until"):
+        argv = argv[1:]
+    if not argv:
+        return
+    prog_t, prog_dyn = argv[0]
+    if prog_dyn:
+        out["opacas"].append("programa en una variable")
+        return
+    prog = os.path.basename(prog_t)
+    textos = [t for t, _d in argv]
+    if prog in ("cd", "pushd", "popd") and ctx_shell is not None:
+        args = [a for a in argv[1:] if not a[0].startswith("-") or a[0] == "-"]
+        if prog == "popd" or (args and (args[0][1] or args[0][0] == "-")):
+            ctx_shell["cwd"] = None  # no sé dónde queda
+        else:
+            destino = args[0][0] if args else os.path.expanduser("~")
+            ctx_shell["cwd"] = _ruta(destino, ctx_shell["cwd"])
+        return
+    if prog == "export" and ctx_shell is not None:
+        for t, d in argv[1:]:
+            if t.startswith("-"):
+                continue
+            nombre, igual, valor = t.partition("=")
+            if not igual:
+                if nombre in ctx_shell["vars"]:
+                    ctx_shell["env"][nombre] = ctx_shell["vars"][nombre]
+                elif nombre in ctx_shell["dyn"]:
+                    ctx_shell["env"].pop(nombre, None)
+            elif d:
+                ctx_shell["env"].pop(nombre, None)
+                ctx_shell["vars"].pop(nombre, None)
+                ctx_shell["dyn"].add(nombre)
+            else:
+                ctx_shell["env"][nombre] = ctx_shell["vars"][nombre] = valor
+        return
+    if prog == "unset" and ctx_shell is not None:
+        for t, _d in argv[1:]:
+            ctx_shell["env"].pop(t, None)
+            ctx_shell["vars"].pop(t, None)
+        return
+    if prog == "env":
+        i, env, cwd = 1, dict(ctx["env"]), ctx["cwd"]
+        while i < len(argv):
+            t, d = argv[i]
+            if t in ("-i", "--ignore-environment", "-"):
+                env = {}
+            elif t in ("-C", "--chdir") and i + 1 < len(argv):
+                cwd = None if argv[i + 1][1] else _ruta(argv[i + 1][0], cwd)
+                i += 1
+            elif t.startswith("--chdir="):
+                cwd = None if d else _ruta(t.split("=", 1)[1], cwd)
+            elif t in ("-S", "--split-string") and i + 1 < len(argv):
+                _analizar(argv[i + 1][0] + " " + " ".join(x for x, _ in argv[i + 2:]), dict(ctx, env=env, cwd=cwd), prof + 1, out)
+                return
+            elif t in _ENV_OPC_VALOR and i + 1 < len(argv):
+                if t in ("-u", "--unset"):
+                    env.pop(argv[i + 1][0], None)
+                i += 1
+            elif t.startswith("-"):
+                pass
+            elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+                k, _, v = t.partition("=")
+                if d:
+                    env.pop(k, None)
+                else:
+                    env[k] = v
+            else:
+                break
+            i += 1
+        return _ejecutar(argv[i:], dict(ctx, env=env, cwd=cwd), here, prof, out)
+    if prog in ("sudo", "doas") or prog in _ENVOLTORIOS:
+        valor = _SUDO_OPC_VALOR if prog == "sudo" else _ENVOLTORIOS.get(prog, set())
+        i, cwd = 1, ctx["cwd"]
+        while i < len(argv) and argv[i][0].startswith("-") and argv[i][0] != "-":
+            t = argv[i][0]
+            if prog == "sudo" and t in ("-D", "--chdir") and i + 1 < len(argv):
+                cwd = None if argv[i + 1][1] else _ruta(argv[i + 1][0], cwd)
+            if prog == "flock" and t in ("-c", "--command") and i + 1 < len(argv):
+                return _analizar(argv[i + 1][0], dict(ctx, cwd=cwd), prof + 1, out)
+            i += 2 if (t in valor and "=" not in t) else 1
+        if prog == "timeout" and i < len(argv):
+            i += 1  # la duración
+        if prog == "flock" and i < len(argv):
+            i += 1  # el fichero del cerrojo
+            if i < len(argv) and argv[i][0] in ("-c", "--command") and i + 1 < len(argv):
+                return _analizar(argv[i + 1][0], dict(ctx, cwd=cwd), prof + 1, out)
+        return _ejecutar(argv[i:], dict(ctx, cwd=cwd), here, prof, out)
+    if prog in _SHELLS:
+        i = 1
+        while i < len(argv) and argv[i][0].startswith(("-", "+")) and argv[i][0] not in ("-", "--"):
+            t = argv[i][0]
+            if t.startswith("-") and not t.startswith("--") and "c" in t[1:]:
+                if i + 1 < len(argv):
+                    return _analizar(argv[i + 1][0], dict(ctx, env=dict(ctx["env"]), vars={}), prof + 1, out)
+                return
+            if t in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+                i += 1
+            i += 1
+        if i < len(argv) and argv[i][0] not in ("-", "--", "-s"):
+            out["ejecs"].append({"argv": argv, "cwd": ctx["cwd"], "env": ctx["env"]})  # `bash guion.sh`: el guion
+            return
+        for h in here:  # lee el guion de la entrada: heredoc o here-string
+            _analizar(h, dict(ctx, env=dict(ctx["env"]), vars={}), prof + 1, out)
+        return
+    if prog == "eval":
+        return _analizar(" ".join(textos[1:]), ctx_shell if ctx_shell is not None else ctx, prof + 1, out)
+    if prog in ("ssh", "mosh"):
+        i = 1
+        while i < len(argv) and argv[i][0].startswith("-"):
+            i += 2 if argv[i][0] in _SSH_OPC_VALOR else 1
+        remoto = dict(ctx, cwd="REMOTO", env={}, vars={})
+        if i + 1 < len(argv):
+            _analizar(" ".join(textos[i + 1:]), remoto, prof + 1, out)
+        else:
+            for h in here:
+                _analizar(h, remoto, prof + 1, out)
+        return
+    if prog == "find":
+        for j, (t, _d) in enumerate(argv):
+            if t in ("-exec", "-execdir", "-ok", "-okdir"):
+                fin = next((k for k in range(j + 1, len(argv)) if argv[k][0] in (";", "+")), len(argv))
+                _ejecutar(argv[j + 1:fin], ctx, [], prof, out)
+        return
+    out["ejecs"].append({"argv": argv, "cwd": ctx["cwd"], "env": ctx["env"]})
+
+
+def ejecuciones(cmd, cwd, env=None):
+    """Lo que de verdad ejecuta `cmd` lanzado desde `cwd`: [{argv: [(texto, dinámico)], cwd, env}]. `opacas`
+    cuenta lo que no se pudo seguir (un programa en una variable, anidación absurda)."""
+    out = {"ejecs": [], "opacas": []}
+    # Del entorno del proceso solo las variables que cambian el destino: copiarlo entero metía en cada ejecución
+    # analizada las claves de la sesión, y cualquier volcado de depuración las sacaba (28-11-2026, pasó).
+    base = os.environ if env is None else env
+    ctx = {"cwd": cwd, "env": {k: base[k] for k in ENV_DE_DESTINO if k in base}, "vars": {}, "dyn": set()}
+    _analizar(cmd or "", ctx, 0, out)
+    return out
+
+
+# Opciones globales de git (git(1), «OPTIONS»). Las que llevan valor van aparte; `-C` se acumula.
+_GIT_GLOBAL_VALOR = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--exec-path", "--list-cmds", "--attr-source"}
+_GIT_GLOBAL_SUELTA = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects", "--literal-pathspecs",
+                      "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--no-lazy-fetch",
+                      "--no-advice", "--html-path", "--man-path", "--info-path", "--exec-path"}
+
+
+def _git_global(argv, cwd, env):
+    """(subcomando_y_resto, cwd, gitdir, worktree, dinámico): las opciones globales de git ya aplicadas."""
+    i, gitdir, wt, dyn = 1, env.get("GIT_DIR"), env.get("GIT_WORK_TREE"), False
+    while i < len(argv):
+        t, d = argv[i]
+        clave, igual, val = t.partition("=")
+        if t in _GIT_GLOBAL_SUELTA:
+            i += 1
+            continue
+        if clave in _GIT_GLOBAL_VALOR:
+            if not igual:
+                if i + 1 >= len(argv):
+                    break
+                val, d = argv[i + 1]
+                i += 1
+            dyn = dyn or (d and clave in ("-C", "--git-dir", "--work-tree"))
+            if clave == "-C":
+                cwd = _ruta(val, cwd) if val else cwd
+            elif clave == "--git-dir":
+                gitdir = val if val.startswith("/") else (_ruta(val, cwd) or val)
+            elif clave == "--work-tree":
+                wt = val if val.startswith("/") else (_ruta(val, cwd) or val)
+            i += 1
+            continue
+        break
+    if gitdir and not os.path.isabs(gitdir):
+        gitdir = _ruta(gitdir, cwd)
+    if wt and not os.path.isabs(wt):
+        wt = _ruta(wt, cwd)
+    return argv[i:], cwd, gitdir, wt, dyn
+
+
+def canon_de(e):
+    """La ejecución escrita como la vería un patrón de entrega: sin asignaciones, envoltorios ni opciones globales
+    de git (`git --git-dir=x push origin main` → `git push origin main`)."""
+    argv = e["argv"]
+    if not argv:
+        return ""
+    prog = os.path.basename(argv[0][0])
+    if prog == "git":
+        argv = _git_global(argv, e["cwd"], e["env"])[0]
+    else:
+        argv = argv[1:]
+    return " ".join([prog] + [t for t, _ in argv])
+
+
+def _gitdir_de(arbol):
+    p = os.path.join(arbol, ".git")
+    if os.path.isdir(p):
+        return p
+    try:
+        with open(p, encoding="utf-8") as f:
+            linea = f.readline().strip()
+    except OSError:
+        return None
+    if linea.startswith("gitdir:"):
+        g = linea.split(":", 1)[1].strip()
+        return os.path.normpath(g if os.path.isabs(g) else os.path.join(arbol, g))
+    return None
+
+
+def _comun_de(gitdir):
+    try:
+        with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as f:
+            c = f.read().strip()
+        return os.path.normpath(c if os.path.isabs(c) else os.path.join(gitdir, c))
+    except OSError:
+        return gitdir
+
+
+_CONFIG_CACHE = {}
+
+
+def config_git(gitdir):
+    """{(sección, subsección): {clave: [valores]}} del config del repositorio (el común en un worktree), leído del
+    fichero sin lanzar git. Secciones y claves en minúsculas; la subsección conserva mayúsculas."""
+    f = os.path.join(_comun_de(gitdir), "config")
+    if f in _CONFIG_CACHE:
+        return _CONFIG_CACHE[f]
+    d, sec = {}, None
+    try:
+        lineas = open(f, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        lineas = []
+    for linea in lineas:
+        s = linea.strip()
+        if not s or s[0] in "#;":
+            continue
+        m = re.match(r'^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]', s)
+        if m:
+            nombre, sub = m.group(1).lower(), m.group(2)
+            if sub is None and "." in nombre:
+                nombre, sub = nombre.split(".", 1)
+            sec = (nombre, sub.replace('\\"', '"').replace("\\\\", "\\") if sub is not None else None)
+            d.setdefault(sec, {})
+            continue
+        if sec is None:
+            continue
+        clave, igual, valor = s.partition("=")
+        valor = valor.strip()
+        if len(valor) >= 2 and valor[0] == valor[-1] == '"':
+            valor = valor[1:-1]
+        d[sec].setdefault(clave.strip().lower(), []).append(valor if igual else "true")
+    _CONFIG_CACHE[f] = d
+    return d
+
+
+def slug_de(url):
+    """`owner/repo` en minúsculas de una URL de remoto o del valor de `-R` (OWNER/REPO, HOST/OWNER/REPO, https://…,
+    git@host:owner/repo.git, ssh://…). Una ruta local da None. Se compara sin host: un alias de ssh
+    (`git@github-trabajo:o/r`) es el mismo repo, y equivocarse de host solo hace la puerta más estricta."""
+    u = (url or "").strip()
+    if not u:
+        return None
+    if "://" in u:
+        if u.startswith("file://"):
+            return None
+        camino = u.split("://", 1)[1].split("/", 1)[1] if "/" in u.split("://", 1)[1] else ""
+    elif re.match(r"^[^/\s]+:[^/]", u) and not re.match(r"^[A-Za-z]:\\", u):
+        camino = u.split(":", 1)[1]
+    elif u.startswith(("/", ".", "~")):
+        return None
+    else:
+        camino = u
+    partes = [p for p in re.split(r"[/?#]", camino.strip("/")) if p]
+    if len(partes) < 2:
+        return None
+    owner, repo = partes[-2], partes[-1]
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    return f"{owner}/{repo}".lower()
+
+
+def _reescribir(url, conf, push):
+    """url.<base>.insteadOf / pushInsteadOf del config del repo (el prefijo más largo gana, git-config(1))."""
+    mejor, base = "", None
+    for (sec, sub), vals in conf.items():
+        if sec != "url" or sub is None:
+            continue
+        for clave in (("pushinsteadof", "insteadof") if push else ("insteadof",)):
+            for pref in vals.get(clave, []):
+                if url.startswith(pref) and len(pref) > len(mejor):
+                    mejor, base = pref, sub
+    return base + url[len(mejor):] if base else url
+
+
+def remotos(gitdir, push=False):
+    """{nombre: url} de los remotos (pushurl si se pide y existe), ya reescritos."""
+    conf = config_git(gitdir)
+    out = {}
+    for (sec, sub), vals in conf.items():
+        if sec == "remote" and sub is not None:
+            url = (vals.get("pushurl") if push else None) or vals.get("url")
+            if url:
+                out[sub] = _reescribir(url[0], conf, push)
+    return out
+
+
+def slugs_de_arbol(arbol):
+    g = _gitdir_de(arbol) if arbol else None
+    if not g:
+        return set()
+    return {s for u in remotos(g).values() for s in [slug_de(u)] if s} | {s for u in remotos(g, push=True).values() for s in [slug_de(u)] if s}
+
+
+def _arbol_de(cwd, gitdir=None, wt=None):
+    """Raíz del árbol de trabajo que vería git, sin lanzarlo."""
+    if wt:
+        return os.path.realpath(wt)
+    if gitdir:
+        g = os.path.realpath(gitdir)
+        try:
+            with open(os.path.join(g, "gitdir"), encoding="utf-8") as f:  # .git/worktrees/x/gitdir → árbol/.git
+                return os.path.realpath(os.path.dirname(f.read().strip()))
+        except OSError:
+            pass
+        return os.path.dirname(g) if os.path.basename(g) == ".git" else (os.path.realpath(cwd) if cwd and cwd != "REMOTO" else None)
+    if not cwd or cwd == "REMOTO":
+        return None
+    r = raiz_repo_rapida(cwd) if os.path.exists(cwd) else None
+    return os.path.realpath(r) if r else None
+
+
+_GH_API_OPC_VALOR = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
+                     "-t", "--template", "--hostname", "--cache", "-p", "--preview"}
+
+
+def destino_de(e):
+    """Adónde entrega una ejecución: {arbol, slugs, explicito, indeterminado}. `explicito` = el repo lo nombra la
+    orden (-R, URL, ruta de la API, remoto del push); si no, sale del árbol donde corre. `indeterminado` dice por
+    qué no se puede saber (una variable, un cwd que no se conoce, un remoto que no está en el config)."""
+    argv, cwd, env = e["argv"], e["cwd"], e["env"]
+    prog = os.path.basename(argv[0][0])
+    d = {"arbol": None, "slugs": set(), "explicito": False, "indeterminado": None}
+    if prog == "gh":
+        if cwd and cwd != "REMOTO":  # el árbol donde corre: con -R a sí mismo se juzga ese árbol, no «desde fuera»
+            d["arbol"] = _arbol_de(cwd, env.get("GIT_DIR"), env.get("GIT_WORK_TREE"))
+        repo = None
+        for i, (t, dy) in enumerate(argv[1:], 1):
+            if t in ("-R", "--repo") and i + 1 < len(argv):
+                repo = argv[i + 1]
+            elif t.startswith("--repo="):
+                repo = (t.split("=", 1)[1], dy)
+            elif t.startswith("-R") and len(t) > 2:
+                repo = (t[2:], dy)
+        pos = []
+        i = 1
+        while i < len(argv):
+            t = argv[i][0]
+            if t in _GH_API_OPC_VALOR or t in ("-R", "--repo"):
+                i += 2
+                continue
+            if not t.startswith("-"):
+                pos.append(argv[i])
+            i += 1
+        if pos and pos[0][0] == "api":
+            ep = pos[1] if len(pos) > 1 else ("", False)
+            if ep[1]:
+                d["indeterminado"] = _("la ruta de `gh api` lleva una variable")
+                return d
+            if ep[0] == "graphql":
+                d["indeterminado"] = _("`gh api graphql` nombra el pull request por su id global: el repositorio no sale de la orden")
+                return d
+            m = re.match(r"^/?repos/([^/\s]+)/([^/\s?]+)", ep[0])
+            if m and "{" not in m.group(0):
+                d["slugs"], d["explicito"] = {f"{m.group(1)}/{m.group(2)}".lower()}, True
+                return d
+        else:
+            for t, dy in pos[1:]:
+                m = re.match(r"^https?://[^/\s]+/([^/\s]+)/([^/\s?#]+)", t)  # …/OWNER/REPO/pull/N: el repo es lo de delante
+                if m:
+                    s = slug_de(f"{m.group(1)}/{m.group(2)}")
+                    if s:
+                        d["slugs"], d["explicito"] = {s}, True
+        if repo is not None:
+            if repo[1]:
+                d["indeterminado"] = _("el -R/--repo lleva una variable")
+                return d
+            s = slug_de(repo[0])
+            if not s:
+                d["indeterminado"] = _("no entiendo el -R/--repo «{r}»", r=repo[0][:60])
+                return d
+            d["slugs"], d["explicito"] = {s}, True
+            return d
+        if d["explicito"]:
+            return d
+        if env.get("GH_REPO"):
+            s = slug_de(env["GH_REPO"])
+            if s:
+                d["slugs"], d["explicito"] = {s}, True
+                return d
+        if cwd == "REMOTO":
+            d["indeterminado"] = _("`gh` corre en otra máquina (ssh) sin -R: el repositorio es el de allí")
+            return d
+        if cwd is None:
+            d["indeterminado"] = _("no sé en qué directorio corre (un `cd` con variable)")
+            return d
+        d["arbol"] = _arbol_de(cwd, env.get("GIT_DIR"), env.get("GIT_WORK_TREE"))
+        if d["arbol"] is None:
+            d["indeterminado"] = _("`gh` sin -R fuera de un repositorio git")
+            return d
+        d["slugs"] = slugs_de_arbol(d["arbol"])
+        return d
+    if prog == "git":
+        resto, gcwd, gitdir, wt, dyn = _git_global(argv, cwd, env)
+        if dyn:
+            d["indeterminado"] = _("el -C/--git-dir/--work-tree de git lleva una variable")
+            return d
+        if gcwd == "REMOTO" or (cwd == "REMOTO" and not gitdir):
+            d["indeterminado"] = _("git corre en otra máquina (ssh): el repositorio es el de allí")
+            return d
+        if gcwd is None and not gitdir:
+            d["indeterminado"] = _("no sé en qué directorio corre git (un `cd` o un -C con variable)")
+            return d
+        d["arbol"] = _arbol_de(gcwd, gitdir, wt)
+        g = os.path.realpath(gitdir) if gitdir else (_gitdir_de(d["arbol"]) if d["arbol"] else None)
+        if d["arbol"] is None or not g:
+            d["indeterminado"] = _("git fuera de un repositorio")
+            return d
+        d["slugs"] = slugs_de_arbol(d["arbol"]) if not gitdir else {s for u in remotos(g).values() for s in [slug_de(u)] if s}
+        if resto and resto[0][0] == "push":
+            remoto, i = None, 1
+            while i < len(resto):
+                t, dy = resto[i]
+                if t == "--repo" and i + 1 < len(resto):
+                    remoto = resto[i + 1]
+                    i += 2
+                    continue
+                if t.startswith("--repo="):
+                    remoto = (t.split("=", 1)[1], dy)
+                elif t in ("-o", "--push-option", "--receive-pack", "--exec") and i + 1 < len(resto):
+                    i += 1
+                elif not t.startswith("-") and remoto is None:
+                    remoto = (t, dy)
+                elif not t.startswith("-"):
+                    break
+                i += 1
+            if remoto is None:
+                conf = config_git(g)
+                rama = None
+                try:
+                    h = open(os.path.join(g, "HEAD"), encoding="utf-8").read().strip()
+                    rama = h[len("ref: refs/heads/"):] if h.startswith("ref: refs/heads/") else None
+                except OSError:
+                    pass
+                b = conf.get(("branch", rama), {}) if rama else {}
+                nombre = ((b.get("pushremote") or conf.get(("remote", None), {}).get("pushdefault") or b.get("remote") or ["origin"])[-1])
+                remoto = (nombre, False)
+            if remoto[1]:
+                d["indeterminado"] = _("el remoto del push lleva una variable")
+                return d
+            urls = remotos(g, push=True)
+            url = urls.get(remoto[0], remoto[0])
+            if remoto[0] not in urls and not re.search(r"[:/]", remoto[0]):
+                d["indeterminado"] = _("el remoto «{r}» no está en el config del repositorio", r=remoto[0][:40])
+                return d
+            s = slug_de(url)
+            if s:
+                d["slugs"], d["explicito"] = {s}, True
+        return d
+    # cualquier otro programa que entrega (despliegue, systemctl…): el árbol donde corre, y si se lanza un guion
+    # por su ruta, también el árbol del guion (`bash ~/repo/scripts/desplegar.sh` desde fuera despliega ese repo)
+    if cwd == "REMOTO":
+        return d
+    if cwd is None:
+        d["indeterminado"] = _("no sé en qué directorio corre (un `cd` con variable)")
+        return d
+    d["arbol"] = _arbol_de(cwd)
+    for t, dy in argv[:3]:
+        if not dy and ("/" in t or t.endswith(".sh")):
+            p = _ruta(t, cwd)
+            if p and os.path.isfile(p):
+                a = _arbol_de(os.path.dirname(p))
+                if a and a != d["arbol"]:
+                    d["arbol"], d["guion_en"] = a, d["arbol"]
+                break
+    if d["arbol"]:
+        d["slugs"] = slugs_de_arbol(d["arbol"])
+    return d
+
+
+def entregas_por_destino(cmd, cwd, conf):
+    """[(destino, origen)] de cada cosa que entrega en `cmd`. origen «ejecuta» = un programa que de verdad corre y
+    casa con `entrega`; «texto» = un tramo que casa (la clasificación de siempre) y no se ve ejecutar (una mención,
+    o una vía que este análisis no sigue): se juzga su destino con lo que diga el propio texto."""
+    if os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") == "analisis":  # solo la batería: un fallo aquí niega, no deja pasar
+        raise RuntimeError("fallo provocado por la batería")
+    ana = ejecuciones(cmd, cwd)
+    unidades, canon = [], []
+    for e in ana["ejecs"]:
+        c = canon_de(e)
+        if "--dry-run" in c.split():
+            continue
+        if any(p.search(c) for p in conf["entrega"]):
+            unidades.append((destino_de(e), "ejecuta"))
+            canon.append(" ".join(c.split()))
+    for tramo in tramos_de(cmd):
+        if "--dry-run" in tramo or not any(p.search(tramo) for p in conf["entrega"]):
+            continue
+        t = " ".join(tramo.split())
+        if any(t in c for c in canon):
+            continue  # es la misma entrega que ya se ve ejecutar
+        sub = [x for x in ejecuciones(tramo, cwd)["ejecs"]]
+        sub = [x for x in sub if any(p.search(canon_de(x)) for p in conf["entrega"])] or sub[:1]
+        if sub:
+            unidades.append((destino_de(sub[0]), "texto"))
+        else:
+            unidades.append(({"arbol": _arbol_de(cwd), "slugs": slugs_de_arbol(_arbol_de(cwd)), "explicito": False, "indeterminado": None}, "texto"))
+    return unidades
+
+
+def decidir_destino(d, origen, alistados, cwd):
+    """("juzga", raíz) · ("niega", motivo) · ("pasa", None) para un destino. `alistados`: raíces de la allowlist."""
+    if os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") == "decidir":  # solo la batería, como en entregas_por_destino
+        raise RuntimeError("fallo provocado por la batería")
+    if d["indeterminado"]:
+        if origen == "ejecuta":
+            return "niega", _("no sé a qué repositorio entrega: {m}. Una entrega que no puedo atribuir no pasa: escribe el destino literal (sin variables) o lánzala desde el árbol del repositorio.", m=d["indeterminado"])
+        return "pasa", None  # un texto que no dice adónde va: queda el juicio de siempre sobre el cwd
+    arbol, S = d["arbol"], d["slugs"]
+    if arbol and arbol in alistados and (not d["explicito"] or not S or (S & slugs_de_arbol(arbol))):
+        return "juzga", arbol
+    if not S:
+        return "pasa", None
+    del_destino = [r for r in alistados if os.path.isdir(r) and slugs_de_arbol(r) & S]
+    if not del_destino:
+        return "pasa", None
+    s = sorted(S)[0]
+    if arbol and slugs_de_arbol(arbol) & S:
+        return "niega", _("{a} es un checkout de {s}, que está alistado, pero este árbol no lo está: no tiene contrato. Abre uno aquí (`rompelo init`, `rompelo check`, `rompelo close`) o lanza la entrega desde el worktree de {s} que tiene el contrato cerrado.", a=arbol, s=s)
+    return "niega", _("entrega a {s}, que está alistado, y la orden no corre en ningún checkout suyo (corre en {c}). Hay {n} árbol(es) de {s} alistados y no adivino cuál vale: lánzala desde el worktree que tiene el contrato cerrado.", s=s, c=cwd or "?", n=len(del_destino))
+
+
 def salida_deny(texto):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": texto}}, ensure_ascii=False))
@@ -3261,44 +4157,80 @@ def salida_deny(texto):
 def hook_pretool(agente, ent, root):
     """PreToolUse: solo mira comandos de shell que ENTREGAN (publican: merge, push a main, deploy… según config/disparo.json; hasta el 28-10-2026 también commit y push a ramas). Con el
     contrato sin cumplir los deniega con los motivos y la línea Siguiente; lo demás pasa en silencio y rápido.
-    Mismo JSON de respuesta en Claude Code y Codex (docs oficiales leídas 16-09-2026). Sin tope: denegar un commit
-    no atrapa al agente en un bucle, solo le impide guardar sin evidencia."""
+    Desde el 28-11-2026 (INC-2026-0052) juzga dos cosas y basta con que una niegue: el repo del cwd, como siempre, y
+    el repositorio de DESTINO de la orden (-R, URL, `gh api repos/…`, `git -C`, `--git-dir`, `cd x && …`, GH_REPO,
+    GIT_DIR). Mismo JSON de respuesta en Claude Code y Codex (docs oficiales leídas 16-09-2026). Sin tope: denegar
+    no atrapa al agente en un bucle, solo le impide publicar sin evidencia."""
     tool = str(ent.get("tool_name") or "")
     if tool not in ("Bash", "bash", "shell", "PowerShell"):
         return 0
     ti = ent.get("tool_input") if isinstance(ent.get("tool_input"), dict) else {}
     cmd = str(ti.get("command") or "")
-    esta, motivo_lista = alistado(root)
-    if esta is False:
-        return 0
     try:
         conf = config_disparo(root)
+        motivo_conf = None
     except ValueError as exc:
-        conf = None
+        conf = {"entrega": [re.compile(x, re.I) for x in ENTREGA_DEFECTO]}
         motivo_conf = _("no sé cuándo tiene que saltar la puerta ({exc}); hasta arreglarlo no dejo entregar", exc=str(exc))
-    if conf is not None and not es_entrega(cmd, conf):
+    tramo = tramo_que_entrega(cmd, conf)
+    cwd = os.path.realpath(str(ent.get("cwd") or os.getcwd()))
+    try:
+        unidades, error = entregas_por_destino(cmd, cwd, conf), None
+    except Exception as exc:  # fallo propio: si los tramos ya dicen que entrega, se niega (abajo); si no, como hoy
+        unidades, error = [], exc
+    if tramo is None and not unidades:
         return 0
-    if conf is None and not es_entrega(cmd, {"entrega": [re.compile(x, re.I) for x in ENTREGA_DEFECTO]}):
+    try:
+        return _juzgar_entrega(agente, root, cmd, tramo, unidades, error, cwd, motivo_conf)
+    except Exception as exc:  # ya se sabe que entrega: un fallo propio niega con el motivo, no sale con 1 (que pasaría)
+        return salida_deny(_("[rompelo] Este comando ENTREGA (publica: merge, push a main, despliegue) y la puerta no puede juzgar su destino:\n")
+                           + "- " + _("rompelo falló al buscar el destino de esta entrega ({exc}); una entrega que no puedo atribuir no pasa.", exc=f"{exc.__class__.__name__}: {exc}"))
+
+
+def _juzgar_entrega(agente, root, cmd, tramo, unidades, error, cwd, motivo_conf):
+    """El juicio de una orden que entrega: el repo del cwd (como siempre) y cada destino. Texto del deny, o 0."""
+    try:
+        alistados, motivo_lista = repos_permitidos(), None
+    except ValueError as exc:
+        alistados = []
+        motivo_lista = _("no puedo leer la allowlist ({exc}): no sé si este repo está alistado. Arréglala o quítala; hasta entonces no doy ninguna tarea por terminada.", exc=str(exc))
+    raices, negados = [], []
+    if root and tramo is not None and (root in alistados or motivo_lista):
+        raices.append(root)  # el juicio de siempre: el repo del cwd
+    if error is not None:
+        negados.append(_("rompelo falló al buscar el destino de esta entrega ({exc}); una entrega que no puedo atribuir no pasa.", exc=f"{error.__class__.__name__}: {error}"))
+    for d, origen in unidades:
+        v, x = decidir_destino(d, origen, alistados, cwd)
+        if v == "juzga" and x not in raices:
+            raices.append(x)
+        elif v == "niega" and x not in negados:
+            negados.append(x)
+    if motivo_lista and not raices:
+        negados.insert(0, motivo_lista)
+    bloques, sig = [], ""
+    for r in raices:
+        m = [x for x in (motivo_lista, motivo_conf) if x]
+        tid = "sin-id"
+        if not m:
+            try:
+                disparo_de(r)
+            except Exception as exc:
+                m.append(_("disparo del contrato inválido ({exc})", exc=str(exc)))
+            mj, s, tid = juicio(r, agente)
+            m += mj
+            sig = sig or s
+        if m:
+            if r != root:
+                m.insert(0, _("es el repositorio de destino de la orden: {r}", r=r))
+            bloques.append(_("[rompelo] Este comando ENTREGA (publica: merge, push a main, despliegue) y la tarea {tid} no está verificada:\n", tid=tid) + "\n".join("- " + x for x in m))
+    if negados:
+        bloques.append(_("[rompelo] Este comando ENTREGA (publica: merge, push a main, despliegue) y la puerta no puede juzgar su destino:\n") + "\n".join("- " + x for x in negados))
+    if not bloques:
         return 0
-    m = [motivo_lista] if motivo_lista else []
-    if conf is None:
-        m.append(motivo_conf)
-    sig, tid = "", "sin-id"
-    if not m:
-        try:
-            disparo_de(root)
-        except Exception as exc:
-            m.append(_("disparo del contrato inválido ({exc})", exc=str(exc)))
-        mj, sig, tid = juicio(root, agente)
-        m += mj
-    if not m:
-        return 0
-    texto = _("[rompelo] Este comando ENTREGA (publica: merge, push a main, despliegue) y la tarea {tid} no está verificada:\n", tid=tid) + "\n".join("- " + x for x in m)
+    texto = "\n".join(bloques)
     if sig:
         texto += "\n" + sig
     texto += _("\nCumple lo que falta y vuelve a lanzar el comando. Lo que no se pueda cumplir se declara en el contrato como NO VERIFICADO, no se omite.")
-    patrones = conf["entrega"] if conf is not None else [re.compile(x, re.I) for x in ENTREGA_DEFECTO]
-    tramo = tramo_que_entrega(cmd, patrones and {"entrega": patrones})
     if tramo and len(tramos_de(cmd)) > 1:
         # La puerta no puede dejar pasar la mitad de un `a && b && git commit`: se deniega entero, y se dice cómo
         # partirlo. Si lo que entrega solo aparece como texto citado (grep, mensaje), también se dice.
@@ -3356,11 +4288,12 @@ def cmd_hook(agente, args):
     cwd = ent.get("cwd") or os.getcwd()
     sid = re.sub(r"[^A-Za-z0-9._-]", "_", str(ent.get("session_id") or "nosession"))
     root = raiz_repo(cwd)
-    if not root:
-        return 0  # cwd sin git: no hay tarea que juzgar
     evento = str(ent.get("hook_event_name") or "Stop")
     if evento == "PreToolUse":
+        # Sin `if not root` delante (INC-2026-0052): fuera de un repo también se entrega a uno (`gh pr merge -R …`).
         return hook_pretool(agente, ent, root)
+    if not root:
+        return 0  # cwd sin git: no hay tarea que juzgar
     if evento == "UserPromptSubmit":
         return hook_prompt(agente, ent, root)
     try:

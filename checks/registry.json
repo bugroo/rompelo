@@ -229,6 +229,30 @@
    "incidents/**"
   ]
  },
+ "rompelo.destino-tests": {
+  "argv": [
+   "bash",
+   "tests/rompelo-destino-test.sh"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 10,
+  "triestado": true,
+  "descripcion": "batería del destino de la entrega (INC-2026-0052): -R, URL, gh api, GH_REPO, git -C, --git-dir, GIT_DIR, cd, envoltorios; cwd dentro y fuera, repo alistado y no alistado; vista en rojo contra main",
+  "control_positivo": {
+   "argv": [
+    "python3",
+    "tests/control-positivo.py",
+    "destino"
+   ],
+   "cwd": "rompelo"
+  },
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
  "rompelo.obliga-tests": {
   "argv": [
    "bash",

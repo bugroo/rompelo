@@ -39,6 +39,35 @@ versionar, pisa clave a clave) y el campo `disparo` del contrato (`rompelo init 
   cada tramo; `git -C dir commit` casa igual.
 - Un comando compuesto (`pnpm test && git add -A && git commit`) se deniega **entero**: la puerta no deja pasar
   la mitad, y el motivo dice qué tramo entrega y que la preparación vaya en un comando aparte.
+- **Se juzga el destino, no solo el cwd (28-11-2026, INC-2026-0052).** Hasta ese día la puerta miraba el repo del cwd
+  de la sesión y nada más: `gh pr merge 384 -R bugroo/claveon` lanzado fuera del repo pasó sin contrato. Ahora la orden
+  se lee como la ejecutaría la shell (palabras y comillas, `cd`, `( … )`, `$(…)`, `bash -c`, `eval`, `env`, `sudo`,
+  `time`, `xargs`, `ssh host '…'`, `find -exec`, heredoc a una shell) y de cada programa que entrega sale su destino:
+  `-R`/`--repo`, la URL del PR, la ruta de `gh api repos/OWNER/REPO/…`, `GH_REPO`, el remoto de `git push` (resuelto
+  a su URL desde el config del repo, sin red), `git -C`, `--git-dir`/`--work-tree`, `GIT_DIR`, o la ruta del guion que
+  despliega. Las dos decisiones se suman y basta con que una niegue: el juicio de siempre sobre el repo del cwd no
+  cambia, y además:
+
+  | Destino | Qué pasa |
+  |---|---|
+  | un árbol alistado (por `cd`, `-C`, `--git-dir`, la ruta del guion, o el cwd con `-R` a sí mismo) | se juzga **ese** contrato |
+  | un repo (`owner/repo`) que tiene algún árbol alistado, y la orden corre en un checkout suyo que no lo está | niega: «este árbol no lo está», `rompelo init` aquí o lanzarla desde el worktree alistado |
+  | ese mismo repo, y la orden corre fuera de cualquier checkout suyo | niega: no adivina qué contrato vale entre sus worktrees; se lanza desde el que tiene el contrato cerrado |
+  | un programa que entrega y cuyo destino no sale de la orden (variable en `-R`, `cd "$X"`, remoto desconocido, `gh api graphql`) | niega y dice por qué |
+  | un repo sin ningún árbol alistado | pasa, como siempre |
+
+  Un tramo que casa con `entrega` pero que no se ve ejecutar (una mención, o una vía que el análisis no sigue) se
+  juzga con lo que diga su propio texto: si nombra un repo alistado se niega igual (`echo 'gh pr merge 3 -R x/y'`
+  desde fuera, consecuencia aceptada el 28-11-2026); si no dice adónde va, queda el juicio del cwd. Los repos se
+  comparan como `owner/repo` en minúsculas y sin host. Del entorno del proceso solo se leen `GH_REPO`, `GIT_DIR`,
+  `GIT_WORK_TREE` y `HOME` (`ENV_DE_DESTINO`). Coste medido: +3 a +6 ms por invocación en la orden corriente y +12 a
+  +17 ms en una entrega (25 invocaciones, mediana; allowlist de 152 rutas).
+  Límites conocidos: lo que corre DENTRO de un guion o de otro intérprete no se ve (`bash scripts/ci/fusionar.sh 251`,
+  `python3 -c …`, `make deploy`): el gancho solo ve la orden. Si el gancho revienta ANTES de clasificar (salida 1 sin
+  JSON, o JSON roto con salida 0), Claude Code lo trata como «non-blocking error» y la orden sigue con el aviso
+  «PreToolUse:Bash hook error» (code.claude.com/docs/en/hooks, «Exit code output», leída el 28-11-2026): falla abierto
+  con aviso, a propósito, para que un fallo del gancho no bloquee todo Bash en todas las sesiones. Si revienta
+  DESPUÉS de saber que la orden entrega, niega con el motivo.
 - Hooks: `adapters/claude/settings-fragment.json` (PreToolUse con matcher `Bash`, UserPromptSubmit, Stop,
   PostToolUse, PostToolUseFailure) y `adapters/codex/hooks.json` (PreToolUse, UserPromptSubmit, Stop,
   PostToolUse). Los dos clientes aceptan el mismo JSON de respuesta
@@ -205,7 +234,8 @@ allowlist las rutas que ya no existen (worktrees borrados).
 | `tests/instrumento-test.sh` | 26 distinciones | `es_bloqueo` de `lib.sh` acepta cualquier JSON → 2 fallos exactos |
 | `tests/portabilidad-test.sh` | 19 | el estado del repo se nombra por carpeta y no por ruta → 3 fallos exactos |
 | `tests/ocr-review-test.sh` | 22 (+5 de effort/presupuesto) | tope anulado |
-| `tests/cruce-hooks-entrega.sh` | cruce adaptador → binario con payloads reales; visto ROTO contra el binario anterior | |
+| `tests/rompelo-destino-test.sh` | 74 | un checkout sin alistar de un repo alistado pasa → 3 fallos exactos. Contra el binario de main (a76bd76): 54 fallos |
+| `tests/cruce-hooks-entrega.sh` | cruce adaptador → binario con payloads reales, también `gh pr merge -R` desde fuera; visto ROTO contra el binario anterior | |
 
 Las baterías anteriores fijan `{"defecto":"turno"}` y `{"segunda_pasada":"texto"}` en su `ROMPELO_HOME`
 desechable: prueban el Stop por turno y el campo de texto; lo nuevo tiene batería propia.
