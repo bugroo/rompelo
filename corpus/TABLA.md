@@ -1,6 +1,6 @@
 # Corpus de fallos reales · tabla generada
 
-Generado desde `incidents/` (51 incidentes). No editar a mano: `python3 bin/rompelo-corpus.py`. «Declarada» es una etiqueta del YAML; «demostrada» exige un campo `regresion` con la prueba que lo caza.
+Generado desde `incidents/` (52 incidentes). No editar a mano: `python3 bin/rompelo-corpus.py`. «Declarada» es una etiqueta del YAML; «demostrada» exige un campo `regresion` con la prueba que lo caza.
 
 ## Lo que decide
 
@@ -8,11 +8,11 @@ Clases: **S** señal disponible al Stop · **T** en el momento de la herramienta
 
 | Pregunta | Recuento |
 |---|---|
-| Reparto por clase | **A**: 2 · **C**: 6 · **I**: 28 · **M**: 3 · **R**: 2 · **S**: 6 · **T**: 4 (de 51) |
+| Reparto por clase | **A**: 2 · **C**: 6 · **I**: 28 · **M**: 3 · **R**: 2 · **S**: 6 · **T**: 5 (de 52) |
 | Cobertura DECLARADA del Stop gate sobre la clase S (`spike_cubre: sí`, anotado a mano) | **5 de 6** |
-| Cobertura declarada sobre TODOS (no es la métrica, se deja por honestidad) | sí: 14 · parcial: 8 · no: 29 |
-| Cobertura DEMOSTRADA (incidentes con `regresion` que nombra una prueba reproducible) | **12 de 51** |
-| ¿Cuántos tienen ya un control hoy? | sí: 20 · parcial: 11 · **no: 20** |
+| Cobertura declarada sobre TODOS (no es la métrica, se deja por honestidad) | sí: 14 · parcial: 8 · no: 30 |
+| Cobertura DEMOSTRADA (incidentes con `regresion` que nombra una prueba reproducible) | **13 de 52** |
+| ¿Cuántos tienen ya un control hoy? | sí: 21 · parcial: 11 · **no: 20** |
 
 ## Por tipo de gate que lo habría cazado
 
@@ -39,10 +39,11 @@ Clases: **S** señal disponible al Stop · **T** en el momento de la herramienta
 | `observador-escritura` | 1 (0049) | sí |
 | `check-sin-repetir` | 1 (0050) | sí |
 | `cruce-sin-argv` | 1 (0051) | sí |
+| `pretooluse-destino` | 1 (0052) | sí |
 
 ## Qué lo habría visto (observación + gate)
 
-Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin disparador ni gate: **7 de 51** (0006, 0007, 0009, 0010, 0015, 0026, 0037): clases R, T y A, que viven fuera del cierre de una tarea.
+Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin disparador ni gate: **7 de 52** (0006, 0007, 0009, 0010, 0015, 0026, 0037): clases R, T y A, que viven fuera del cierre de una tarea.
 
 | Id | Clase | Disparador |
 |---|---|---|
@@ -97,6 +98,7 @@ Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin dispara
 | 0049 | I | varios Read del mismo fichero seguidos (leer un fichero largo por trozos) |
 | 0050 | C | dos ids del contrato efectivo con el mismo argv y cwd; evidencia verde con la huella actual al lanzar check |
 | 0051 | T | un cruce con `bash -c` y una variable de entorno expandida en el argumento |
+| 0052 | T | una entrega con el destino en la orden (-R, URL, -C, cd…) lanzada desde un cwd que no es el árbol alistado del repo |
 
 ## Los incidentes
 
@@ -153,6 +155,7 @@ Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin dispara
 | 0049 | 2026-10-29 | I | ninguna: es ruido del propio observador, no de la tarea | `observador-escritura` | sí | sí |
 | 0050 | 2026-10-28 | C | ninguna: todo verde, solo más lento | `check-sin-repetir` | sí | sí |
 | 0051 | 2026-09-18 | T | ninguna | `cruce-sin-argv` | sí | sí |
+| 0052 | 2026-11-27 | T | ninguna | `pretooluse-destino` | sí | no |
 
 ## Títulos
 
@@ -207,3 +210,4 @@ Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin dispara
 - **0049** · El observador contó cuatro lecturas (Read) de un fichero como «editado 4 veces sin un check en verde» (`visto en vivo en esta sesión (Fable, ~/rompelo): cuatro Read paralelos de bin/rompelo para leerlo entero; el PostToolUse respondió con el aviso de nivel 2 y escribió `ediciones-sin-verde` en el estado del repo. Cinco repos del estado llevaban ese patrón sin que nadie supiera si era real`)
 - **0050** · En un worktree, `rompelo init` estrenó ids gemelos y la suite de seis minutos corrió dos veces por check (`sesión de ClaveON del 28-10-2026 (worktree ClaveON_B2C-umland): evidencia de despliegue-preise-widerruf-rediseno con claveon.test (196,6 s, por obliga) y claveon_b2c-umland.test (161 s, del contrato), ambos `pnpm test`; José: «roba demasiado tiempo»`)
 - **0051** · `rompelo cruce` reimprimía el argv entero: un token del vault expandido en el comando salió al chat (`ClaveON, 18-09-2026 (docs/PROBLEMAS.md N96.14): `rompelo cruce -- bash -c "curl -H 'X-Api-Token: $T' …"` respondió «cruce OK: bash -c curl -H 'X-Api-Token: yICe…'»; hubo que rotar el token admin de Invoice Ninja`)
+- **0052** · `gh pr merge 384 -R bugroo/claveon` lanzado fuera del repo pasó la puerta sin contrato: el PreToolUse juzgaba el cwd, no el destino (`ClaveON, 27-11-2026 (memoria «PUERTA DE ROMPELO DEPENDE DEL CWD»): un merge a main con -R desde un directorio que no era un checkout del repo; arreglo autorizado por José (D-MET-37), encargo 222 del Lead`)
