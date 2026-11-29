@@ -58,21 +58,32 @@ versionar, pisa clave a clave) y el campo `disparo` del contrato (`rompelo init 
 
   Un tramo que casa con `entrega` pero que no se ve ejecutar (una mención, o una vía que el análisis no sigue) se
   juzga con lo que diga su propio texto: si nombra un repo alistado se niega igual (`echo 'gh pr merge 3 -R x/y'`
-  desde fuera, consecuencia aceptada el 28-11-2026); si no dice adónde va, queda el juicio del cwd. Los repos se
+  desde fuera, consecuencia aceptada el 28-11-2026); si no dice adónde va, queda el juicio del cwd. En un checkout sin
+  alistar de un repo alistado, una mención pasa como en main (`grep 'gh pr merge'`, un heredoc de python, `git grep`):
+  lo que se niega allí es lo que se ve ejecutar (29-11-2026). Un programa que solo lee (`grep`, `rg`, `cat`, `head`,
+  `sed` sin `e`, `git grep`/`log`/`show`… y cualquier subcomando de git que no sea `push`) no entrega aunque su argv
+  case con un patrón; y la ruta de un guion solo cuenta como destino cuando se EJECUTA (`./scripts/desplegar.sh`,
+  `bash ~/repo/scripts/desplegar.sh`), no cuando se lee. Los repos se
   comparan como `owner/repo` en minúsculas y sin host. Del entorno del proceso solo se leen las variables que cambian
   el destino (`ENV_DE_DESTINO`: `GH_REPO`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `CDPATH`,
   `XDG_CONFIG_HOME`, `GIT_CONFIG_*`); de cada `GIT_CONFIG_VALUE_n` solo viaja el valor si su clave es de remotos, URL,
   ramas, push o alias.
 - **Qué entrega se lee como lo lee el programa (29-11-2026, ataque de Calidad al PR 25).** Los patrones de `entrega`
   miran el texto; además, cada programa que corre se lee por su argv, y las dos clasificaciones se suman:
-  - `gh`: `pr merge` con `-R` en cualquier sitio (`gh -R x pr merge`, `gh pr -R x merge`); `--dry-run` no exime nunca
+  - `gh`: `pr merge` con `-R` en cualquier sitio (`gh -R x pr merge`, `gh pr -R x merge`) y en todas las formas de
+    pflag: `-R=x`, `-Rx`, y dentro de un grupo (`-sR x`, `-sRx`, `-dsR x`, `-sR=x`); `--repo=$R` es una opción con
+    valor desconocido. Con la URL del pull request y además `-R`/`--repo`, manda la URL (gh la usa). En `gh api` con
+    una variable en la ruta, solo se descarta la entrega si lo literal lo descarta (`repos/o/r/actions/runs/$R/force-cancel`
+    no publica; `repos/o/r/pulls/$N/merge` o `"$URL"`, quizá sí). `--dry-run` no exime nunca
     (`pr merge` y `api` no lo tienen: `--body --dry-run` es un cuerpo); `gh api` con la URL entera, `{owner}/{repo}`,
     `POST git/refs` con `ref=refs/heads/main`, los `dispatches` y `gh workflow run` de flujos de despliegue (nombre con
     deploy, despliegue, release, publish o prod), y `graphql` con la consulta en un fichero (`-F query=@f`), que se lee;
     si la consulta no se puede leer (`@-`), niega.
   - `git push`: toca main aunque no lo diga (sin refspec desde main, `HEAD`, `$(git branch --show-current)`, `--all`,
     `--mirror`, la rama por defecto de `refs/remotes/<remoto>/HEAD`, `push.default`, `remote.<r>.push`). Un refspec
-    explícito a otra rama no entrega en ningún repo, aunque el directorio no se sepa. El remoto lo resuelve **git**
+    explícito a otra rama no entrega en ningún repo, aunque el directorio no se sepa; también con el origen calculado
+    (`"$C:servidor/x"`, `$(…):rama`): git parte el refspec por el último «:» y lo de detrás es literal. Entre
+    `--dry-run`/`-n` y `--no-dry-run` gana la última; `--recurse-submodules` lleva valor. El remoto lo resuelve **git**
     (`git config --list`, sin red): los cuatro niveles de config, `include`, `-c`, `--config-env`, `GIT_CONFIG_*`,
     `pushurl` (manda sobre `url`), `insteadOf` y `pushInsteadOf`, y un remoto con varias `url` empuja a todas. Lo que
     la misma orden cambia antes (`git remote add|set-url`, `git config remote.…`) se suma; lo que no se puede simular
@@ -92,7 +103,8 @@ versionar, pisa clave a clave) y el campo `disparo` del contrato (`rompelo init 
   entregas que no se veían pasan a juzgarse.
 - **Un fallo de la puerta no deja pasar una entrega (29-11-2026).** Antes, si el gancho reventaba antes de clasificar,
   Claude Code lo tomaba como «non-blocking error» y la orden seguía. Ahora: (1) cualquier excepción del PreToolUse (git
-  que no está en el PATH, un dato que no entiende, un error de programación) y un análisis que pasa de 10 s niegan la
+  que no está en el PATH, un dato que no entiende, un error de programación), un análisis que pasa de 10 s y el gancho
+  entero que pasa de 20 s (git colgado al buscar la raíz o al juzgar el contrato, 29-11-2026) niegan la
   orden si un detector grueso sin análisis ve algo que publica (push, merge, deploy, api, workflow…); lo demás pasa;
   (2) el adaptador `rompelo-hook.sh`, si el binario no responde, sale con 2 en PreToolUse para lo que podría entregar
   («Exit code 2 behavior per event»: bloquea la herramienta) y nunca en UserPromptSubmit (borraría el mensaje); (3)

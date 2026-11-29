@@ -4,16 +4,18 @@
 # Claude Code (`git push origin main`; `git commit` dejó de ser entrega el 28-10-2026 y esta prueba siguió pidiéndolo,
 # roja en main hasta el 28-11) sobre un repo alistado con el contrato sin cumplir, y exige un deny con motivo; el mismo
 # deny lanzado DESDE FUERA del repo con `gh pr merge -R` (INC-2026-0052); después,
-# un UserPromptSubmit de cierre tiene que dejar contexto y un Stop tiene que bloquear. Con ROMPELO_CRUCE_HOME=<dir>
-# se cruza otro árbol de rompelo (un worktree) montando un HOME falso donde `rompelo` es un enlace a ese árbol.
+# un UserPromptSubmit de cierre tiene que dejar contexto y un Stop tiene que bloquear. Se cruza el árbol de rompelo
+# donde está esta prueba, o el de ROMPELO_CRUCE_HOME=<dir>, y siempre una COPIA suya (bin, adapters, config, checks)
+# montada como $HOME/rompelo de un HOME falso: el `rompelo init` de la prueba escribe en la allowlist y en state/ de
+# la copia, nunca en el ~/rompelo vivo (hasta el 29-11-2026 lo cruzaba por defecto y escribía en él; Calidad).
 # Exit 0 = la junta responde · 1 = no responde · 2 = no se pudo evaluar.
 set -u
-ARBOL="${ROMPELO_CRUCE_HOME:-$HOME/rompelo}"
-[ -x "$ARBOL/bin/rompelo" ] || { echo "no existe $ARBOL/bin/rompelo"; exit 2; }
-T=$(mktemp -d); export TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"
-if [ "$ARBOL" != "$HOME/rompelo" ]; then
-  mkdir -p "$T/home"; ln -s "$ARBOL" "$T/home/rompelo"; export HOME="$T/home"   # el adaptador resuelve $HOME/rompelo → el árbol pedido
-fi
+ORIGEN="${ROMPELO_CRUCE_HOME:-$(cd "$(dirname "$0")/.." && pwd)}"
+[ -x "$ORIGEN/bin/rompelo" ] || { echo "no existe $ORIGEN/bin/rompelo"; exit 2; }
+T=$(mktemp -d); export TMPDIR="$T/tmp"; mkdir -p "$TMPDIR" "$T/home/rompelo"
+for d in bin adapters config checks; do cp -R "$ORIGEN/$d" "$T/home/rompelo/$d" || { echo "no pude copiar $ORIGEN/$d"; exit 2; }; done
+export HOME="$T/home"; unset ROMPELO_HOME ROMPELO_BIN   # el adaptador resuelve $HOME/rompelo → la copia
+ARBOL="$HOME/rompelo"
 ADAPT="$ARBOL/adapters/claude/rompelo-hook.sh"; STOP="$ARBOL/adapters/claude/rompelo-stop.sh"
 [ -x "$ADAPT" ] && [ -x "$STOP" ] || { echo "faltan adaptadores ejecutables en $ARBOL/adapters/claude"; exit 2; }
 R="$T/repo"; mkdir -p "$R"
@@ -23,17 +25,7 @@ git -C "$R" remote add origin git@github.com:cruce/entrega-$$.git
 mkdir -p "$T/fuera"
 ( cd "$R" && "$ARBOL/bin/rompelo" init --id CRUCE-ENTREGA --check rompelo.tests >/dev/null ) || { echo "init falló"; exit 2; }
 echo b > "$R/a"
-limpiar() { python3 - "$ARBOL/config/repos.json" "$R" <<'PY'
-import json,os,sys
-f,t=sys.argv[1],os.path.realpath(sys.argv[2])
-try:
-    d=json.load(open(f)); d["repos"]=[r for r in d["repos"] if os.path.realpath(r)!=t]
-    json.dump(d,open(f,"w"),indent=2); open(f,"a").write("\n")
-except FileNotFoundError:
-    pass
-PY
-rm -f "$ARBOL/state/marcas/cerrando-$(python3 -c 'import hashlib,os,sys;print(hashlib.sha256(os.path.realpath(sys.argv[1]).encode()).hexdigest()[:16])' "$R")"
-rm -rf "$T"; }
+limpiar() { rm -rf "$T"; }   # la allowlist y las marcas son de la copia: se van con ella
 fallo() { echo "junta ROTA: $1"; echo "salida: $2"; limpiar; exit 1; }
 # 1) PreToolUse Bash `git push origin main` → deny
 OUT=$(printf '{"session_id":"cruce-%s","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin main"},"tool_use_id":"t1"}' "$$" "$R" | "$ADAPT")
@@ -53,5 +45,5 @@ printf '%s' "$OUT" | grep -q '"additionalContext"' && printf '%s' "$OUT" | grep 
 OUT=$(printf '{"session_id":"cruce-%s","cwd":"%s","stop_hook_active":false,"hook_event_name":"Stop"}' "$$" "$R" | "$STOP")
 printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q 'sin ejecutar' || fallo "Stop tras el cierre declarado no bloqueó" "$OUT"
 limpiar
-echo "junta OK: adaptador $ADAPT → binario $ARBOL/bin/rompelo: deny al push a main y al merge -R desde fuera, silencio en ls y en Stop sin cierre, contexto al pedir cierre, bloqueo en Stop después"
+echo "junta OK (copia de $ORIGEN): adaptador → binario: deny al push a main y al merge -R desde fuera, silencio en ls y en Stop sin cierre, contexto al pedir cierre, bloqueo en Stop después"
 exit 0

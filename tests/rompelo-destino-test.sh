@@ -265,6 +265,64 @@ pasa  "push a una rama, repo alistado" "$A" "git push -u origin otra"
 pasa  "gh pr view dentro" "$A" "gh pr view 3"
 pasa  "gh pr create" "$A" "gh pr create --fill"
 
+echo "── 29-11 · recorte del PR 25 (reataque de Calidad): -R como lo lee gh"
+niega "-R=x (pflag quita el «=»)" "$F" "gh pr merge 3 -R=acme/alistado" "$FUERA"
+niega "gh -R=x pr merge" "$F" "gh -R=acme/alistado pr merge 3" "$FUERA"
+niega "grupo -sR x" "$F" "gh pr merge 3 -sR acme/alistado" "$FUERA"
+niega "grupo -dR x" "$F" "gh pr merge 3 -dR acme/alistado" "$FUERA"
+niega "grupo -sRx pegado" "$F" "gh pr merge 3 -sRacme/alistado" "$FUERA"
+niega "grupo -dsR x desde un repo libre" "$N" "gh pr merge 3 -dsR acme/alistado" "$FUERA"
+niega "grupo -sR=x" "$F" "gh pr merge 3 -sR=acme/alistado" "$FUERA"
+niega "--repo=\$R: opción con valor desconocido, no posicional" "$F" 'gh pr merge 3 --repo=$R' "$NOSE"
+pasa  "grupo -sR hacia un repo libre" "$F" "gh pr merge 3 -sR acme/libre"
+echo "── 29-11 · la URL del pull request manda sobre -R/--repo (lo que hace gh)"
+niega "URL alistada y -R libre" "$F" "gh pr merge https://github.com/acme/alistado/pull/3 -R acme/libre" "$FUERA"
+niega "URL alistada y --repo libre" "$F" "gh pr merge https://github.com/acme/alistado/pull/3 --repo acme/libre" "$FUERA"
+niega "URL alistada y -R mal formado" "$F" "gh pr merge https://github.com/acme/alistado/pull/3 -R a/b/c/d" "$FUERA"
+pasa  "URL libre y -R alistado: gh fusiona el de la URL" "$F" "gh pr merge https://github.com/acme/libre/pull/3 -R acme/alistado"
+echo "── 29-11 · git push: entre --dry-run/-n y --no-dry-run gana la última"
+niega "--dry-run --no-dry-run" "$A" "git push --dry-run --no-dry-run origin main" "DEST-A"
+niega "-n --no-dry-run (main ya lo negaba)" "$A" "git push -n --no-dry-run origin main" "DEST-A"
+niega "--no-dry-run detrás de los posicionales" "$A" "git push origin main --dry-run --no-dry-run" "DEST-A"
+niega "-n --no-dry-run hacia un remoto alistado" "$P" "git push -n --no-dry-run prod main" "$FUERA"
+pasa  "--no-dry-run --dry-run: gana el ensayo" "$A" "git push --no-dry-run --dry-run origin main"
+pasa  "-qn: el ensayo dentro de un grupo" "$A" "git push -qn origin main"
+echo "── 29-11 · git push: --recurse-submodules lleva valor"
+niega "--recurse-submodules VALOR y remoto alistado" "$P" "git push --recurse-submodules check prod main" "$FUERA"
+niega "--recurse-submodules VALOR desde un checkout sin alistar" "$W" "git push --recurse-submodules check origin main" "$SIN"
+pasa  "--recurse-submodules=check a una rama" "$A" "git push --recurse-submodules=check origin otra"
+echo "── 29-11 · fricción que main no tenía: vuelve a pasar"
+pasa  "origen calculado a una rama literal" "$A" 'C=$(git rev-parse HEAD); git push origin "$C:servidor/x"'
+pasa  "\$(…):rama" "$A" 'git push -q origin $(cat /dev/null):servidor/x'
+pasa  "\${C}:refs/heads/rama" "$A" 'git push origin "${C}:refs/heads/servidor/x"'
+niega "  pero a main se niega" "$A" 'git push origin "$C:main"' "DEST-A"
+niega "  y si el destino también es calculado, también" "$A" 'git push origin "$C:$D"' "DEST-A"
+niega "  y un \${C:-main} no es literal" "$A" 'git push origin "${C:-main}"' "DEST-A"
+niega "refspec literal con dos «:»: git empuja a lo de detrás del último (la rama por defecto)" "$A" "git push origin x:y:produccion" "DEST-A"
+pasa  "git push -h: la ayuda no empuja (sale con 129)" "$F" 'cd "$D" && git push -h'
+pasa  "  ni -qh detrás de los posicionales" "$F" 'cd "$D" && git push origin main -qh'
+pasa  "gh api POST de un run con variable (force-cancel)" "$F" 'gh api -X POST repos/acme/alistado/actions/runs/$R/force-cancel'
+niega "  pero pulls/\$N/merge con variable se niega" "$F" 'gh api -X PUT repos/acme/alistado/pulls/$N/merge' "$NOSE"
+niega "  y dispatches con el flujo en una variable" "$F" 'gh api -X POST repos/acme/alistado/actions/workflows/$W/dispatches' "$NOSE"
+niega "  y la ruta entera en una variable" "$F" 'gh api -X PUT "$URL"' "$NOSE"
+pasa  "leer el guion de despliegue tras un cd" "$F" "cd $A && grep -n x scripts/desplegar.sh"
+pasa  "leerlo por su ruta desde fuera" "$F" "grep -n x $A/scripts/desplegar.sh"
+pasa  "leerlo con cat por su ruta desde fuera" "$F" "cat $A/scripts/desplegar.sh"
+pasa  "leerlo con sed" "$F" "cd $A && sed -n 1,5p scripts/desplegar.sh"
+pasa  "leerlo con el nombre partido en una variable" "$F" 'cd '"$A"' && F=scripts/desple""gar.sh; grep -n x "$F"'
+niega "  pero ejecutarlo desde fuera se niega" "$F" "bash $A/scripts/desplegar.sh" "$DESTINO"
+niega "  y por su ruta también" "$F" "$A/scripts/desplegar.sh" "$DESTINO"
+niega "  y leerlo con el cwd alistado se niega como en main" "$A" "grep -n x scripts/desplegar.sh" "DEST-A"
+pasa  "mención con grep en un checkout sin alistar" "$W" "grep -rn 'gh pr merge' . | head"
+pasa  "mención en un heredoc de python" "$W" "python3 - <<'PY'
+print('git push origin main')
+PY"
+pasa  "mención con git grep" "$W" "git grep -n 'git push origin main' -- src"
+niega "  pero entregar desde ese checkout se niega" "$W" "gh pr merge 3" "$SIN"
+echo "── 29-11 · la orden cambia la config de git y después gh decide por ella (mutación M17 de Calidad)"
+niega "printf >> .git/config y gh pr merge" "$N" "printf '[remote \"x\"]\\n\\turl = git@github.com:acme/alistado.git\\n' >> .git/config && gh pr merge 3" "configuración de git"
+niega "git config --file .git/config y gh pr merge" "$N" "git config --file .git/config remote.x.url git@github.com:acme/alistado.git; gh pr merge 3" "configuración de git"
+
 echo "── fallos del propio análisis"
 niega "si el análisis del destino revienta en una entrega: niega con el motivo" "$F" "gh pr merge 3 -R acme/libre" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=analisis
 niega "si revienta la decisión (ya se sabe que entrega): niega, no sale con 1" "$F" "gh pr merge 3 -R acme/libre" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=decidir
@@ -275,6 +333,11 @@ niega "un fallo en cualquier punto del gancho niega lo que podría entregar" "$F
 pasa  "  y deja lo que no puede entregar" "$F" "ls" ROMPELO_PRUEBA_DESTINO_FALLA=gancho
 niega "un análisis que se atasca niega al pasar el plazo" "$F" "gh pr merge 3 -R acme/libre" "TimeoutError" ROMPELO_PRUEBA_DESTINO_FALLA=plazo ROMPELO_PRUEBA_PLAZO=1
 pasa  "  y deja lo que no puede entregar" "$F" "ls" ROMPELO_PRUEBA_DESTINO_FALLA=plazo ROMPELO_PRUEBA_PLAZO=1
+niega "git colgado al buscar la raíz: niega al pasar el plazo del gancho" "$A" "gh pr merge 3" "TimeoutError" ROMPELO_PRUEBA_DESTINO_FALLA=cuelga-raiz ROMPELO_PRUEBA_PLAZO=1
+niega "colgado al leer los tramos" "$A" "gh pr merge 3" "TimeoutError" ROMPELO_PRUEBA_DESTINO_FALLA=cuelga-tramo ROMPELO_PRUEBA_PLAZO=1
+niega "colgado en el juicio del contrato" "$A" "gh pr merge 3" "TimeoutError" ROMPELO_PRUEBA_DESTINO_FALLA=cuelga-juicio ROMPELO_PRUEBA_PLAZO=1
+pasa  "  y lo que no entrega pasa" "$A" "ls" ROMPELO_PRUEBA_DESTINO_FALLA=cuelga-raiz ROMPELO_PRUEBA_PLAZO=1
+niega "el análisis agota su plazo y después se cuelga el juicio: el plazo del gancho sigue contando" "$A" "gh pr merge 3" "TimeoutError" ROMPELO_PRUEBA_DESTINO_FALLA=plazo,cuelga-juicio ROMPELO_PRUEBA_PLAZO=1
 SOLO_PY="$T/solo-python"; mkdir -p "$SOLO_PY"; ln -s "$(command -v python3)" "$SOLO_PY/python3"
 niega "sin git en el PATH: niega lo que entrega" "$F" "git -C $A push origin main" "falló al buscar el destino" PATH="$SOLO_PY"
 pasa  "  y deja lo demás" "$F" "ls" PATH="$SOLO_PY"

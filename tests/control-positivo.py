@@ -145,7 +145,7 @@ def disparo(tmp):
 
 def destino(tmp):
     """La batería del destino (tests/rompelo-destino-test.sh, INC-2026-0052) contra un binario que deja pasar una entrega
-    lanzada desde un checkout SIN alistar de un repo alistado: tiene que fallar exactamente en los siete casos de esa clase."""
+    lanzada desde un checkout SIN alistar de un repo alistado: tiene que fallar exactamente en los nueve casos de esa clase."""
     original = RAIZ / "bin/rompelo"
     texto = original.read_text(encoding="utf-8")
     antes = "    if arbol and identidad_de_arbol(arbol) & S_alistado:\n        return \"niega\""
@@ -176,7 +176,10 @@ def destino(tmp):
                         # 29-11-2026: los tres casos nuevos que acaban en un checkout sin alistar (W, en la rama otra)
                         "❌ --all desde una rama que no es main (esperaba deny con «este árbol no lo está»)",
                         "❌ --mirror desde una rama que no es main (esperaba deny con «este árbol no lo está»)",
-                        "❌ cambiar de rama en la misma orden: ya no sé qué rama empuja (esperaba deny con «este árbol no lo está»)"])
+                        "❌ cambiar de rama en la misma orden: ya no sé qué rama empuja (esperaba deny con «este árbol no lo está»)",
+                        # 29-11-2026, recorte del PR 25: --recurse-submodules con valor y la entrega real tras una mención
+                        "❌ --recurse-submodules VALOR desde un checkout sin alistar (esperaba deny con «este árbol no lo está»)",
+                        "❌   pero entregar desde ese checkout se niega (esperaba deny con «este árbol no lo está»)"])
     print(f"1 mutación del destino confirmada; batería PASS={pasa} FAIL={falla}")
     if r.returncode == 0 and falla == 0 and pasa > 0:
         return 0

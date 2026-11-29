@@ -143,6 +143,10 @@ The agent can edit its contract and write evidence by hand. The gate stops carel
 determined cheat; the independent judge is `verify --ci`. Green here means "I found none of my
 kind", not "it is fine".
 
+The same goes for the delivery destination (`PreToolUse`): it stops an honest mistake, not a deliberate evasion.
+Known residue (Quality, 2026-11-29): ANSI-C quoted names (`$'gh'`), launchers it does not know (`script`, `coproc`,
+`pnpm exec`), `git send-pack`, `git subtree push` and `gh` aliases can still deliver without a contract.
+
 ## More
 
 [Full documentation](docs/README-completo.md) · [observation layer](docs/observacion.md) (Spanish) ·

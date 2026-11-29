@@ -194,8 +194,16 @@ def git_ok(root, *args):
     return r.stdout
 
 
+def _cuelgue_de_prueba(donde):
+    """Solo la batería: ROMPELO_PRUEBA_DESTINO_FALLA=cuelga-<donde> (separados por comas, con otros fallos) simula
+    git colgado en ese punto del gancho."""
+    if f"cuelga-{donde}" in (os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") or "").split(","):
+        time.sleep(60)
+
+
 def raiz_repo(cwd):
     """Raíz del árbol de trabajo según git. La usan el hook Stop y los subcomandos, que deciden."""
+    _cuelgue_de_prueba("raiz")
     r = _sp().run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     return os.path.realpath(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
 
@@ -3185,6 +3193,7 @@ def tramo_que_entrega(cmd, conf, ensayos=()):
     """El primer tramo del comando que entrega (merge, push a main, deploy… según config), o None. Se juzga tramo a
     tramo: un `--dry-run` solo exime al tramo que lo lleva (`git push --dry-run && git push` entrega). `ensayos`:
     tramos que el análisis vio correr como ensayo (`git push -n …`), que tampoco entregan."""
+    _cuelgue_de_prueba("tramo")
     for tramo in tramos_de(cmd):
         if "--dry-run" in tramo or " ".join(tramo.split()) in ensayos:
             continue
@@ -3255,6 +3264,7 @@ def juicio(root, agente):
     """(motivos, siguiente, tid): lo que hoy impide dar la tarea por entregada. Fail-closed: un contrato o una
     allowlist ilegibles son motivo, no silencio. Solo se llama con el repo en la allowlist."""
     tid, sig, acc = "sin-id", "", {}
+    _cuelgue_de_prueba("juicio")
     try:
         try:
             tid = re.sub(r"[^A-Za-z0-9._-]", "_", str(leer_contrato(root)["id"]))
@@ -4454,15 +4464,23 @@ _GH_VALOR = {
 _PROTEGIDAS = ("main", "master")
 
 
+_OPCION_LARGA = re.compile(r"--[A-Za-z][A-Za-z0-9-]*=")
+_OPCION_CORTA = re.compile(r"-[A-Za-z]")
+
+
 def _leer_gh(argv):
     """(posicionales, opciones) de una orden gh, con las opciones que llevan valor según el subcomando. gh acepta
-    `-R` en cualquier sitio (`gh -R x pr merge`, `gh pr -R x merge`, comprobado por Calidad el 28-11)."""
+    `-R` en cualquier sitio (`gh -R x pr merge`, `gh pr -R x merge`, comprobado por Calidad el 28-11). Las cortas se
+    leen como pflag (la biblioteca de gh): letra a letra, `-R=x` sin el «=», y en un grupo la que lleva valor se queda
+    con el resto o con la palabra siguiente (`-sR x`, `-sRx`, `-dsR x`; Calidad, 29-11). Una opción cuyo valor lleva
+    una variable (`--repo=$R`, `-R$R`) es opción con valor desconocido, no un posicional."""
     pos, opc, i, fin = [], [], 1, False
     while i < len(argv):
         t, d = argv[i]
         clave = ("api",) if pos and pos[0][0] == "api" else tuple(p for p, _d in pos[:2])
         valor = _GH_VALOR_GLOBAL | _GH_VALOR.get(clave, set())
-        if fin or d or t == "-" or not t.startswith("-"):
+        opcion_dinamica = d and not fin and (_OPCION_LARGA.match(t) or _OPCION_CORTA.match(t))
+        if fin or (d and not opcion_dinamica) or t == "-" or not t.startswith("-"):
             pos.append((t, d))
         elif t == "--":
             fin = True
@@ -4476,17 +4494,23 @@ def _leer_gh(argv):
             else:
                 opc.append((n, None))
         else:
-            n = t[:2]
-            if n in valor:
-                if len(t) > 2:
-                    opc.append((n, (t[2:], d)))
-                elif i + 1 < len(argv):
-                    opc.append((n, argv[i + 1]))
-                    i += 1
-                else:
-                    opc.append((n, None))
-            else:
+            letras, j = t[1:], 0
+            while j < len(letras):
+                n, resto = "-" + letras[j], letras[j + 1:]
+                if resto.startswith("="):  # -R=x, también al final de un grupo (-sR=x)
+                    opc.append((n, (resto[1:], d)))
+                    break
+                if n in valor:
+                    if resto:
+                        opc.append((n, (resto, d)))  # -Rx, -sRx
+                    elif i + 1 < len(argv):
+                        opc.append((n, argv[i + 1]))
+                        i += 1
+                    else:
+                        opc.append((n, None))
+                    break
                 opc.append((n, None))  # interruptores, también juntos (-sd)
+                j += 1
         i += 1
     return pos, opc
 
@@ -4507,6 +4531,29 @@ def _ruta_api(ep):
     r = re.sub(r"^https?://[^/]+/", "", ep)
     r = re.sub(r"^api/v3/", "", r).lstrip("/")
     return r.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+
+
+# Cómo deja el analizador una expansión dentro de una palabra: `$NOMBRE`, `${…}`, `$(…)` (también las comillas
+# invertidas) o un `$` suelto.
+_EXPANSION = re.compile(r"\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*|.?)|`[^`]*`")
+
+
+def _api_puede_entregar(ruta):
+    """Una ruta de `gh api` con una variable dentro: ¿podría ser una de las que publican? Solo se responde «no»
+    cuando la parte literal lo descarta: `repos/DUEÑO/REPO/<primer tramo>/` escrito entero, que no es de los que
+    publican (pulls, merges, merge-upstream, git, contents, dispatches), y si es `actions/`, que no acabe en
+    `/dispatches`. `…/actions/runs/$R/force-cancel` no publica (fricción real, Calidad 29-11); `$URL` o
+    `repos/o/r/$X/merge`, quizá sí."""
+    m = re.match(r"repos/[^/$`…]+/[^/$`…]+/([^/$`…]+)/", ruta, re.I)
+    if not m:
+        return True
+    primero = m.group(1).lower()
+    if primero in ("pulls", "merges", "merge-upstream", "git", "contents", "dispatches"):
+        return True
+    if primero == "actions":
+        cola = _EXPANSION.split(ruta)[-1]
+        return "/" not in cola or cola.rstrip("/").rsplit("/", 1)[-1].lower() == "dispatches"
+    return False
 
 
 def _gh_api_entrega(pos, opc, cwd):
@@ -4551,7 +4598,9 @@ def _gh_api_entrega(pos, opc, cwd):
             return True
         return None if dudoso else False
     if ep[1]:
-        return None if (dmet or met != "GET") else False
+        if not (dmet or met != "GET"):
+            return False
+        return None if _api_puede_entregar(_ruta_api(ep[0])) else False
     m = re.match(r"repos/[^/]+/[^/]+/(.+)$", _ruta_api(ep[0]), re.I)
     if not m:
         return False
@@ -4597,13 +4646,16 @@ def _gh_entrega(e):
     return False
 
 
-_PUSH_OPC_VALOR = {"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
+# Las opciones de `git push` que llevan valor obligatorio (`git push -h` de git 2.5x, 29-11-2026): en la palabra
+# siguiente o tras «=». `--recurse-submodules check prod main` empuja a prod (Calidad, 29-11).
+_PUSH_OPC_VALOR = {"-o", "--push-option", "--receive-pack", "--exec", "--repo", "--recurse-submodules"}
 
 
 def _leer_push(args):
     """{repo, refs, banderas, dry} de `git push` (args sin el subcomando). git admite opciones detrás de los
-    posicionales; `--` las corta. El primer posicional es el repositorio y manda sobre --repo."""
-    pos, b, repo_opc, i, fin = [], set(), None, 0, False
+    posicionales; `--` las corta. El primer posicional es el repositorio y manda sobre --repo. Entre `--dry-run`/`-n`
+    y `--no-dry-run` gana la última, como en git (`git push -n --no-dry-run origin main` empuja; Calidad, 29-11)."""
+    pos, b, repo_opc, i, fin, dry = [], set(), None, 0, False, False
     while i < len(args):
         t, d = args[i]
         if fin or d or not t.startswith("-") or t == "-":
@@ -4618,6 +4670,8 @@ def _leer_push(args):
                 i += 1
             elif n == "--repo":
                 repo_opc = (v, d)
+            if n in ("--dry-run", "--no-dry-run"):
+                dry = n == "--dry-run"
             b.add(n)
         else:
             letras = t[1:]
@@ -4626,10 +4680,12 @@ def _leer_push(args):
                     if j == len(letras) - 1:
                         i += 1
                     break
+                if c == "n":
+                    dry = True
                 b.add("-" + c)
         i += 1
     repo = pos[0] if pos else repo_opc
-    return {"repo": repo, "refs": pos[1:] if pos else [], "b": b, "dry": bool(b & {"--dry-run", "-n"})}
+    return {"repo": repo, "refs": pos[1:] if pos else [], "b": b, "dry": dry}
 
 
 def _rama_actual(g):
@@ -4655,6 +4711,9 @@ def _protegidas(g, remoto):
     return p
 
 
+_REF_LITERAL = re.compile(r"[A-Za-z0-9._/@+-]+")  # sin `$`, `}`, `)`, `…` ni comodines: nada de la expansión
+
+
 def _refs_tocan(refs, rama, protegidas, borra):
     """True si algún refspec actualiza una rama protegida, None si no lo sé, False si ninguno."""
     duda, saltar = False, False
@@ -4663,13 +4722,20 @@ def _refs_tocan(refs, rama, protegidas, borra):
             saltar = False
             continue
         if d:
-            duda = True
-            continue
+            # git parte el refspec por el ÚLTIMO «:» (comprobado el 29-11: `a:b:c` busca el origen «a:b»). Si lo que
+            # va detrás es literal, el destino se sabe aunque el origen sea calculado (`"$C:servidor/x"`, `$(…):rama`).
+            _src, dos, dst = t.rpartition(":")
+            if borra or not dos or not _REF_LITERAL.fullmatch(dst):
+                duda = True
+                continue
+            t = dst
         if t == "tag":
             saltar = True
             continue
         x = t.lstrip("+")
-        src, dos, dst = x.partition(":")
+        src, dos, dst = x.rpartition(":")  # git parte por el último «:» (29-11); sin «:», todo es el origen
+        if not dos:
+            src = dst
         dst = (dst or src) if (dos and not borra) else (dst if dos else src)
         if dst in ("HEAD", "@"):
             if rama is None:
@@ -4697,6 +4763,9 @@ def _push_de(e):
     info = _leer_push(resto[1:])
     r["dry"], r["_info"], r["_cfg"] = info["dry"], info, cfg
     borra = bool(info["b"] & {"--delete", "-d"})
+    if info["b"] & {"-h", "--help"}:
+        r["fuera"] = True  # git saca la ayuda y sale con 129 sin empujar a ninguno (medido el 29-11, también `-qh` y detrás de los posicionales)
+        return r
     # sin saber el repositorio: un refspec explícito a ramas que no son main ni master no entrega en ninguno
     sin_repo = None if (info["b"] & {"--all", "--branches", "--mirror"} or not info["refs"]) else _refs_tocan(info["refs"], None, set(_PROTEGIDAS), borra)
     if dyn:
@@ -4866,6 +4935,14 @@ def destino_de(e):
         if any(n in ("-R", "--repo") and v is None for n, v in opc):
             d["fuera"] = True  # `-R` sin valor: gh sale con «flag needs an argument» y no entrega nada
             return d
+        if w[:2] == ["pr", "merge"]:  # la URL del pull request manda sobre -R/--repo: gh la usa (Calidad, 29-11)
+            for t, dy in pos[2:]:
+                m = re.match(r"^https?://[^/\s]+/([^/\s]+)/([^/\s?#]+)", t)  # …/OWNER/REPO/pull/N: el repo es lo de delante
+                if m and not dy:
+                    s = slug_de(f"{m.group(1)}/{m.group(2)}")
+                    if s:
+                        d["slugs"], d["explicito"] = {s}, True
+                        return d
         if repo is not None:
             if repo[1]:
                 d["indeterminado"] = _("el -R/--repo lleva una variable")
@@ -4887,14 +4964,6 @@ def destino_de(e):
             if m and not re.search(r"[{}]|^:", m.group(1) + m.group(2)) and not m.group(2).startswith(":"):
                 d["slugs"], d["explicito"] = {f"{m.group(1)}/{m.group(2)}".lower()}, True
                 return d
-        elif w[:2] == ["pr", "merge"]:
-            for t, dy in pos[2:]:
-                m = re.match(r"^https?://[^/\s]+/([^/\s]+)/([^/\s?#]+)", t)  # …/OWNER/REPO/pull/N: el repo es lo de delante
-                if m and not dy:
-                    s = slug_de(f"{m.group(1)}/{m.group(2)}")
-                    if s:
-                        d["slugs"], d["explicito"] = {s}, True
-                        return d
         if "GH_REPO" in env and env["GH_REPO"] is None:
             d["indeterminado"] = _("GH_REPO lleva una variable")
             return d
@@ -4965,7 +5034,12 @@ def destino_de(e):
         d["indeterminado"] = _("no sé en qué directorio corre (un `cd` con variable)")
         return d
     d["arbol"] = _arbol_de(cwd)
-    for t, dy in argv[:3]:
+    # Solo el guion que se EJECUTA: el programa mismo (`./scripts/desplegar.sh`) o el primer argumento de una shell
+    # (`bash ~/repo/scripts/desplegar.sh`). Leerlo con grep o sed no despliega nada (fricción real, Calidad 29-11).
+    guion = argv[:1]
+    if os.path.basename(argv[0][0]) in _SHELLS:
+        guion = [x for x in argv[1:] if not x[0].startswith(("-", "+"))][:1]
+    for t, dy in guion:
         if not dy and ("/" in t or t.endswith(".sh")):
             p = _ruta(t, cwd)
             if p and os.path.isfile(p):
@@ -4998,6 +5072,27 @@ def _podria_entregar(e, conf):
     return False
 
 
+# Programas que leen o escriben texto y no lanzan otros (sin awk, find, xargs ni sed con `e`: esos sí pueden). Que su
+# argv case con un patrón de entrega (`grep -n x scripts/desplegar.sh`, `grep 'gh pr merge'`) no es una entrega.
+_LECTORES = {"grep", "egrep", "fgrep", "rg", "ag", "ack", "cat", "bat", "head", "tail", "less", "more", "wc", "cut",
+             "sort", "uniq", "diff", "cmp", "ls", "stat", "file", "echo", "printf", "jq", "tr", "nl", "column", "shasum",
+             "sha256sum", "md5", "md5sum"}
+
+
+def solo_lee(e):
+    """¿Esta ejecución solo lee o menciona? Un lector de _LECTORES, `sed` sin un guion que ejecute, o git con un
+    subcomando que no publica (`git grep`, `git log`, `git show`…): de git solo publica `push`."""
+    prog = os.path.basename(e["argv"][0][0]) if e["argv"] else ""
+    if prog in _LECTORES:
+        return True
+    if prog == "sed":
+        return not any(dy or re.search(r"(^|[;{}\n])\s*e(\s|$)|/[gpIiMm0-9]*e[gpIiMm0-9]*$", t) for t, dy in e["argv"][1:])
+    if prog == "git":
+        resto = _git_global(e["argv"], e["cwd"], e["env"])[0]
+        return bool(resto) and not resto[0][1] and resto[0][0] != "push"
+    return False
+
+
 def entregas_por_destino(cmd, cwd, conf, ensayos=None):
     """[(destino, origen)] de cada cosa que entrega en `cmd`. origen «ejecuta» = un programa que de verdad corre y
     entrega (casa con `entrega`, o su argv leído como el programa dice que entrega o que puede entregar); «texto» =
@@ -5006,7 +5101,7 @@ def entregas_por_destino(cmd, cwd, conf, ensayos=None):
     una variable, un alias de la shell) cuenta como entrega sin destino si la orden podría entregar."""
     if os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") == "analisis":  # solo la batería: un fallo aquí niega, no deja pasar
         raise RuntimeError("fallo provocado por la batería")
-    if os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") == "plazo":
+    if "plazo" in (os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") or "").split(","):
         time.sleep(60)
     if len(cmd or "") > 256 * 1024:
         raise ValueError("una orden de más de 256 KiB no la leo")
@@ -5022,6 +5117,8 @@ def entregas_por_destino(cmd, cwd, conf, ensayos=None):
         casa = any(p.search(c) for p in conf["entrega"])
         if not casa and entrega_semantica(e) is False:
             continue
+        if solo_lee(e):
+            continue  # lo que casa son sus argumentos: queda como texto, con el juicio de siempre (fricción real, 29-11)
         unidades.append((destino_de(e), "ejecuta"))
         canon.append(" ".join(c.split()))
     if any(_podria_entregar(e, conf) for e in ana["en_variable"]):
@@ -5065,12 +5162,20 @@ def decidir_destino(d, origen, alistados, cwd):
         return "pasa", None
     S_alistado = S & set().union(*(identidad_de_arbol(r) for r in del_destino))
     s = sorted(S_alistado)[0]
+    if origen == "texto" and arbol and identidad_de_arbol(arbol) & S_alistado:
+        return "pasa", None  # una mención en un checkout sin alistar: el juicio de siempre (el del cwd) decide
     if arbol and identidad_de_arbol(arbol) & S_alistado:
         return "niega", _("{a} es un checkout de {s}, que está alistado, pero este árbol no lo está: no tiene contrato. Abre uno aquí (`rompelo init`, `rompelo check`, `rompelo close`) o lanza la entrega desde el worktree de {s} que tiene el contrato cerrado.", a=arbol, s=s)
     return "niega", _("entrega a {s}, que está alistado, y la orden no corre en ningún checkout suyo (corre en {c}). Hay {n} árbol(es) de {s} alistados y no adivino cuál vale: lánzala desde el worktree que tiene el contrato cerrado.", s=s, c=cwd or "?", n=len(del_destino))
 
 
+_DENY_EMITIDO = []  # el gancho ya escribió su deny: un plazo que salte después no escribe otro JSON
+
+
 def salida_deny(texto):
+    if hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread():
+        signal.setitimer(signal.ITIMER_REAL, 0)  # decidido: ningún plazo corta ya la salida a medias
+    _DENY_EMITIDO.append(True)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": texto}}, ensure_ascii=False))
     return 0
@@ -5083,22 +5188,33 @@ def _plazo_destino():
         return 10.0
 
 
+_FIN_PLAZO = []  # fin (time.monotonic) de los plazos abiertos, del de fuera al de dentro
+
+
 def _con_plazo(segundos, f, *args):
     """f(*args) con un tope de tiempo: un análisis que se atasca es un fallo propio (niega lo que podría entregar),
-    no un plazo agotado del hook, que Claude Code trataría como error que no bloquea."""
+    no un plazo agotado del hook, que Claude Code trataría como error que no bloquea. Se anidan: el de dentro no pasa
+    del de fuera, y al salir el de fuera sigue contando lo que le quedaba (29-11: el gancho entero tiene un plazo y
+    el análisis del destino, el suyo)."""
     if not hasattr(signal, "setitimer") or threading.current_thread() is not threading.main_thread():
         return f(*args)
+    if _FIN_PLAZO:
+        segundos = max(0.001, min(segundos, _FIN_PLAZO[-1] - time.monotonic()))
 
     def alarma(*_a):
         raise TimeoutError(f"el análisis pasó de {segundos:g} s")
 
     viejo = signal.signal(signal.SIGALRM, alarma)
+    _FIN_PLAZO.append(time.monotonic() + segundos)
     signal.setitimer(signal.ITIMER_REAL, segundos)
     try:
         return f(*args)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, viejo)
+        _FIN_PLAZO.pop()
+        if _FIN_PLAZO:
+            signal.setitimer(signal.ITIMER_REAL, max(0.001, _FIN_PLAZO[-1] - time.monotonic()))
 
 
 def hook_pretool(agente, ent, root):
@@ -5226,6 +5342,12 @@ def hook_prompt(agente, ent, root):
     return 0
 
 
+def _pretool_cuerpo(agente, ent, root, cwd):
+    if root is None and cwd is not None:
+        root = raiz_repo(cwd)
+    return hook_pretool(agente, ent, root)
+
+
 def _pretool_a_prueba(agente, ent, root, cwd=None):
     """PreToolUse sin salidas por la puerta de atrás: cualquier fallo propio (git que no está, un dato que no
     entiendo, un error de programación) niega la orden si podría entregar, y lo dice. Sin esto el hook salía con 1
@@ -5235,10 +5357,13 @@ def _pretool_a_prueba(agente, ent, root, cwd=None):
     try:
         if os.environ.get("ROMPELO_PRUEBA_DESTINO_FALLA") == "gancho":  # solo la batería
             raise RuntimeError("fallo provocado por la batería")
-        if root is None and cwd is not None:
-            root = raiz_repo(cwd)
-        return hook_pretool(agente, ent, root)
+        # Todo el gancho dentro de un plazo (el doble del análisis, por debajo de los 30 s de settings-fragment):
+        # git colgado en raiz_repo o en el juicio del contrato (una carpeta de iCloud que no responde) es un fallo
+        # propio que niega, no un plazo agotado de Claude Code (Calidad, 29-11).
+        return _con_plazo(2 * _plazo_destino(), _pretool_cuerpo, agente, ent, root, cwd)
     except Exception as exc:
+        if _DENY_EMITIDO:
+            return 0
         if str(ent.get("tool_name") or "") in ("Bash", "bash", "shell", "PowerShell") and parece_entrega_cruda(cmd):
             return salida_deny(_("[rompelo] Este comando ENTREGA (publica: merge, push a main, despliegue) y la puerta no puede juzgar su destino:\n")
                                + "- " + _("rompelo falló al buscar el destino de esta entrega ({exc}); una entrega que no puedo atribuir no pasa.", exc=f"{exc.__class__.__name__}: {exc}"))
