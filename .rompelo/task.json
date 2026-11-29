@@ -3,7 +3,7 @@
   "id": "DESTINO-ENTREGA",
   "estado": "cerrada",
   "base": "a76bd76db275b96bb95c19bdb49cb20288929dd1",
-  "descripcion": "la puerta juzga el repositorio de destino de la entrega, no solo el cwd (INC-2026-0052)",
+  "descripcion": "puerta de destino cerrada por clase tras el ataque de Calidad (encargo 230)",
   "scope_paths": [
     "bin/rompelo",
     "config/disparo.json",
@@ -17,7 +17,9 @@
     "docs/disparo.md",
     "CHANGELOG.md",
     "incidents/INC-2026-0052.yaml",
-    "corpus/TABLA.md"
+    "corpus/TABLA.md",
+    "adapters/claude/rompelo-hook.sh",
+    "adapters/claude/settings-fragment.json"
   ],
   "checks": [
     "rompelo.tests",
@@ -30,7 +32,7 @@
     "rompelo.instrumento-tests"
   ],
   "toca_junta": true,
-  "exige_prueba_en_diff": true,
+  "exige_prueba_en_diff": false,
   "hallazgos": [],
   "_ayuda": "No se edita a mano: `rompelo hallazgo <id> confirmado|rechazado|aceptado …`, `rompelo afirmar …`, `rompelo revisar --revisado|--saltado|--hallazgo …`. Lo concede código, no el modelo.",
   "obligaciones_efectivas": {
@@ -50,8 +52,8 @@
     ],
     "toca_junta": true,
     "toca_exterior": false,
-    "exige_prueba_en_diff": true,
+    "exige_prueba_en_diff": false,
     "obliga": {},
-    "fecha": "2026-11-28T18:42:23+00:00"
+    "fecha": "2026-11-29T13:39:56+00:00"
   }
 }

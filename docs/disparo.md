@@ -59,15 +59,47 @@ versionar, pisa clave a clave) y el campo `disparo` del contrato (`rompelo init 
   Un tramo que casa con `entrega` pero que no se ve ejecutar (una mención, o una vía que el análisis no sigue) se
   juzga con lo que diga su propio texto: si nombra un repo alistado se niega igual (`echo 'gh pr merge 3 -R x/y'`
   desde fuera, consecuencia aceptada el 28-11-2026); si no dice adónde va, queda el juicio del cwd. Los repos se
-  comparan como `owner/repo` en minúsculas y sin host. Del entorno del proceso solo se leen `GH_REPO`, `GIT_DIR`,
-  `GIT_WORK_TREE` y `HOME` (`ENV_DE_DESTINO`). Coste medido: +3 a +6 ms por invocación en la orden corriente y +12 a
-  +17 ms en una entrega (25 invocaciones, mediana; allowlist de 152 rutas).
-  Límites conocidos: lo que corre DENTRO de un guion o de otro intérprete no se ve (`bash scripts/ci/fusionar.sh 251`,
-  `python3 -c …`, `make deploy`): el gancho solo ve la orden. Si el gancho revienta ANTES de clasificar (salida 1 sin
-  JSON, o JSON roto con salida 0), Claude Code lo trata como «non-blocking error» y la orden sigue con el aviso
-  «PreToolUse:Bash hook error» (code.claude.com/docs/en/hooks, «Exit code output», leída el 28-11-2026): falla abierto
-  con aviso, a propósito, para que un fallo del gancho no bloquee todo Bash en todas las sesiones. Si revienta
-  DESPUÉS de saber que la orden entrega, niega con el motivo.
+  comparan como `owner/repo` en minúsculas y sin host. Del entorno del proceso solo se leen las variables que cambian
+  el destino (`ENV_DE_DESTINO`: `GH_REPO`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `CDPATH`,
+  `XDG_CONFIG_HOME`, `GIT_CONFIG_*`); de cada `GIT_CONFIG_VALUE_n` solo viaja el valor si su clave es de remotos, URL,
+  ramas, push o alias.
+- **Qué entrega se lee como lo lee el programa (29-11-2026, ataque de Calidad al PR 25).** Los patrones de `entrega`
+  miran el texto; además, cada programa que corre se lee por su argv, y las dos clasificaciones se suman:
+  - `gh`: `pr merge` con `-R` en cualquier sitio (`gh -R x pr merge`, `gh pr -R x merge`); `--dry-run` no exime nunca
+    (`pr merge` y `api` no lo tienen: `--body --dry-run` es un cuerpo); `gh api` con la URL entera, `{owner}/{repo}`,
+    `POST git/refs` con `ref=refs/heads/main`, los `dispatches` y `gh workflow run` de flujos de despliegue (nombre con
+    deploy, despliegue, release, publish o prod), y `graphql` con la consulta en un fichero (`-F query=@f`), que se lee;
+    si la consulta no se puede leer (`@-`), niega.
+  - `git push`: toca main aunque no lo diga (sin refspec desde main, `HEAD`, `$(git branch --show-current)`, `--all`,
+    `--mirror`, la rama por defecto de `refs/remotes/<remoto>/HEAD`, `push.default`, `remote.<r>.push`). Un refspec
+    explícito a otra rama no entrega en ningún repo, aunque el directorio no se sepa. El remoto lo resuelve **git**
+    (`git config --list`, sin red): los cuatro niveles de config, `include`, `-c`, `--config-env`, `GIT_CONFIG_*`,
+    `pushurl` (manda sobre `url`), `insteadOf` y `pushInsteadOf`, y un remoto con varias `url` empuja a todas. Lo que
+    la misma orden cambia antes (`git remote add|set-url`, `git config remote.…`) se suma; lo que no se puede simular
+    (`git remote rename`, `sed`/`>>` sobre `.git/config`, `git config --file`) deja el destino sin atribuir. Un nombre
+    que no es un remoto, git lo toma como ruta (medido: `git push --repo=prod rama` empuja a la RUTA «rama»); una ruta
+    local no publica. `git` fuera de un repositorio no empuja nada (medido: «not a git repository» antes de conectar).
+  - Alias de git (de cualquier nivel o de `-c`), también los `!`: se expanden con la config que vería git. Un alias no
+    puede tapar un subcomando propio (git(1)), así que solo se pregunta por los demás.
+  - La shell: `builtin`/`command`/`time` corren en la misma shell (su `cd` cuenta); funciones (`f() { …; }`,
+    `function f { …; }`) corren al llamarlas, no al definirlas; `declare -x`, `typeset -x`, `readonly -x`, `local -x`,
+    `set -a`, `setopt allexport`, `export X` antes de `X=…`, y reasignar una variable ya exportada; `cd -`, `CDPATH`;
+    `trap '…'`; dentro de `ssh`, un `cd /ruta` es la ruta de la otra máquina.
+  - Lo que no sabe leer y podría entregar se niega: un programa en una variable que no conoce (`$GH pr merge 3`) se
+    niega si, poniendo gh, git o un desplegador en su sitio, esa orden entregaría; un alias de la shell, igual.
+  Medido sobre 108.861 órdenes Bash reales (511 transcripciones, sin WERIXO, solo recuentos; 43.634 con el cwd vivo):
+  frente a la cabeza anterior del PR, 6 órdenes que no entregaban pasan a negarse por destino sin atribuir y 17
+  entregas que no se veían pasan a juzgarse.
+- **Un fallo de la puerta no deja pasar una entrega (29-11-2026).** Antes, si el gancho reventaba antes de clasificar,
+  Claude Code lo tomaba como «non-blocking error» y la orden seguía. Ahora: (1) cualquier excepción del PreToolUse (git
+  que no está en el PATH, un dato que no entiende, un error de programación) y un análisis que pasa de 10 s niegan la
+  orden si un detector grueso sin análisis ve algo que publica (push, merge, deploy, api, workflow…); lo demás pasa;
+  (2) el adaptador `rompelo-hook.sh`, si el binario no responde, sale con 2 en PreToolUse para lo que podría entregar
+  («Exit code 2 behavior per event»: bloquea la herramienta) y nunca en UserPromptSubmit (borraría el mensaje); (3)
+  `settings-fragment.json` lleva `"onFailure": "block"` en PreToolUse (Claude Code ≥ 2.1.295): si el hook no arranca
+  o pasa de plazo, bloquea. Docs de hooks leídas el 29-11-2026. Límites conocidos: lo que corre DENTRO de un guion o
+  de otro intérprete no se ve (`bash scripts/ci/fusionar.sh 251`, `python3 -c …`, `make deploy`), tampoco lo que
+  trae `source fichero` ni las variables de la sesión que no están en la lista blanca (`eval "$CMD"`).
 - Hooks: `adapters/claude/settings-fragment.json` (PreToolUse con matcher `Bash`, UserPromptSubmit, Stop,
   PostToolUse, PostToolUseFailure) y `adapters/codex/hooks.json` (PreToolUse, UserPromptSubmit, Stop,
   PostToolUse). Los dos clientes aceptan el mismo JSON de respuesta
@@ -234,7 +266,7 @@ allowlist las rutas que ya no existen (worktrees borrados).
 | `tests/instrumento-test.sh` | 26 distinciones | `es_bloqueo` de `lib.sh` acepta cualquier JSON → 2 fallos exactos |
 | `tests/portabilidad-test.sh` | 19 | el estado del repo se nombra por carpeta y no por ruta → 3 fallos exactos |
 | `tests/ocr-review-test.sh` | 22 (+5 de effort/presupuesto) | tope anulado |
-| `tests/rompelo-destino-test.sh` | 74 | un checkout sin alistar de un repo alistado pasa → 4 fallos exactos. Contra el binario de main (a76bd76): 54 fallos |
+| `tests/rompelo-destino-test.sh` | 186 | un checkout sin alistar de un repo alistado pasa → 7 fallos exactos. Contra la cabeza anterior del PR (a8aa45a): 81 fallos |
 | `tests/cruce-hooks-entrega.sh` | cruce adaptador → binario con payloads reales, también `gh pr merge -R` desde fuera; visto ROTO contra el binario anterior | |
 
 Las baterías anteriores fijan `{"defecto":"turno"}` y `{"segunda_pasada":"texto"}` en su `ROMPELO_HOME`

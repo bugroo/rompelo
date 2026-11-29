@@ -145,11 +145,11 @@ def disparo(tmp):
 
 def destino(tmp):
     """La batería del destino (tests/rompelo-destino-test.sh, INC-2026-0052) contra un binario que deja pasar una entrega
-    lanzada desde un checkout SIN alistar de un repo alistado: tiene que fallar exactamente en esos tres casos."""
+    lanzada desde un checkout SIN alistar de un repo alistado: tiene que fallar exactamente en los siete casos de esa clase."""
     original = RAIZ / "bin/rompelo"
     texto = original.read_text(encoding="utf-8")
-    antes = "    if arbol and slugs_de_arbol(arbol) & S:\n        return \"niega\""
-    despues = "    if arbol and slugs_de_arbol(arbol) & S:\n        return \"pasa\", None  # mutación de control positivo\n        return \"niega\""
+    antes = "    if arbol and identidad_de_arbol(arbol) & S_alistado:\n        return \"niega\""
+    despues = "    if arbol and identidad_de_arbol(arbol) & S_alistado:\n        return \"pasa\", None  # mutación de control positivo\n        return \"niega\""
     if texto.count(antes) != 1:
         print("no pude aplicar exactamente una mutación del destino; no cuenta como hallazgo")
         return 2
@@ -172,7 +172,11 @@ def destino(tmp):
     esperados = sorted(["❌ gh pr merge desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)",
                         "❌   y el motivo dice qué hacer (esperaba deny con «rompelo init»)",
                         "❌ git push origin main desde un worktree sin alistar (esperaba deny con «este árbol no lo está»)",
-                        "❌ checkout sin alistar en inglés (esperaba deny con «but this tree is not»)"])
+                        "❌ checkout sin alistar en inglés (esperaba deny con «but this tree is not»)",
+                        # 29-11-2026: los tres casos nuevos que acaban en un checkout sin alistar (W, en la rama otra)
+                        "❌ --all desde una rama que no es main (esperaba deny con «este árbol no lo está»)",
+                        "❌ --mirror desde una rama que no es main (esperaba deny con «este árbol no lo está»)",
+                        "❌ cambiar de rama en la misma orden: ya no sé qué rama empuja (esperaba deny con «este árbol no lo está»)"])
     print(f"1 mutación del destino confirmada; batería PASS={pasa} FAIL={falla}")
     if r.returncode == 0 and falla == 0 and pasa > 0:
         return 0

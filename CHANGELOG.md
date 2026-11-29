@@ -5,6 +5,29 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **29-11-2026 · la puerta de destino, cerrada por clase tras el ataque de Calidad al PR 25.** Calidad encontró unas 20
+  formas de entregar sin contrato con la cabeza anterior y 4 mutaciones que sobrevivían. Ahora cada programa que corre
+  se lee también por su argv (además de los patrones de `entrega`): `gh -R x pr merge`, `gh pr -R x merge`,
+  `--dry-run` como valor (`--body --dry-run`), `gh api` con la URL entera o `{owner}/{repo}`, `POST git/refs` a main,
+  `gh workflow run` y `dispatches` de despliegue, graphql con la consulta en un fichero; `git push` que toca main sin
+  decirlo (sin refspec, `HEAD`, `--all`, `--mirror`, la rama por defecto del remoto); el remoto lo resuelve git
+  (`git config --list`, sin red: los cuatro niveles, `include`, `-c`, `GIT_CONFIG_*`, `pushurl`, `insteadOf`,
+  `pushInsteadOf`) con lo que la misma orden cambia antes (`git remote add|set-url`, `git config`); alias de git y `!`;
+  en la shell, `builtin`/`command cd`, funciones, `declare -x`/`typeset -x`/`set -a`/`setopt allexport`, reasignar una
+  variable exportada, `cd -`, `CDPATH`, `trap`, y el `cd` dentro de ssh. Lo que no sabe leer (un programa en una
+  variable que entregaría, un alias de la shell) se niega. Un fallo propio (excepción, git ausente, análisis de más de
+  10 s) niega lo que podría entregar; el adaptador sale con 2 en PreToolUse si el binario no responde, y
+  `settings-fragment.json` lleva `"onFailure": "block"`. Deja de negar lo que no publica: un push en un repo sin
+  remoto o a una ruta local, git o gh fuera de un repositorio, un refspec explícito a otra rama aunque el directorio
+  no se sepa, `npm run deploy` en un fork con `upstream` al alistado. Batería `tests/rompelo-destino-test.sh`: 186
+  casos, 81 en rojo contra la cabeza anterior (a8aa45a); de las 18 mutaciones de Calidad caen las 14 que se aplican
+  (también las 4 que sobrevivían; las otras 4 no se aplican porque esas líneas ya no existen) y caen las 46 propias,
+  que incluyen equivalentes de esas 4. Arnés de Calidad: de 54 casos distintos de lo
+  esperado a los que la regla 3 del Lead manda negar (destino con variable o en otra máquina). Fricción sobre 43.634
+  órdenes reales con el cwd vivo: 6 nuevas negadas por destino sin atribuir. Coste: +2 a +6 ms por orden corriente,
+  +24 a +32 ms cuando hay que preguntar a git. Cruzado en Claude Code 2.1.332 real: `onFailure`, la salida 2 del
+  adaptador y el deny del binario nuevo.
+
 - **28-11-2026 · la puerta juzga el destino de la entrega, no solo el cwd (INC-2026-0052).** El 27-11 `gh pr merge 384
   -R bugroo/claveon`, lanzado fuera del repo, pasó sin contrato. Ahora PreToolUse lee la orden como la shell y juzga
   además el repo al que entrega: `-R`/`--repo`, URL del PR, `gh api repos/…` (nuevo en `entrega`: PUT/POST/PATCH a

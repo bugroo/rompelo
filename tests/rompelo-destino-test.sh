@@ -12,7 +12,12 @@ T="$(mktemp -d)"; export TMPDIR="$T/tmp"; mkdir -p "$TMPDIR"
 export ROMPELO_HOME="$T/home"; mkdir -p "$ROMPELO_HOME/checks" "$ROMPELO_HOME/config"
 cp "$RAIZ_ROMPELO/config/disparo.json" "$ROMPELO_HOME/config/disparo.json" || exit 2
 printf '{"ok": {"argv": ["true"]}}' > "$ROMPELO_HOME/checks/registry.json"
-unset GH_REPO GIT_DIR GIT_WORK_TREE
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL CDPATH
+# HOME propio: la config global de git (~/.gitconfig, con un include) es parte de lo que se prueba, y la del Mac no
+# puede cambiar el resultado (29-11-2026).
+export HOME="$T/casa"; mkdir -p "$HOME"
+printf '[url "git@github.com:acme/alistado.git"]\n\tinsteadOf = global:\n[alias]\n\tsube = push\n[include]\n\tpath = extra.inc\n' > "$HOME/.gitconfig"
+printf '[url "git@github.com:acme/alistado.git"]\n\tpushInsteadOf = inc:\n' > "$HOME/extra.inc"
 repo() { mkdir -p "$1/src" "$1/scripts"; git -C "$1" init -q -b main && git -C "$1" config user.email t@t && git -C "$1" config user.name t \
   && echo a > "$1/src/a" && printf '#!/bin/sh\necho desplegado\n' > "$1/scripts/desplegar.sh" && git -C "$1" add -A && git -C "$1" commit -qm base \
   && git -C "$1" remote add origin "$2"; }
@@ -24,6 +29,17 @@ repo "$C" https://github.com/acme/cerrado.git || exit 2
 echo b > "$A/src/a"   # contrato abierto y sin cumplir
 ( cd "$C" && "$ROMPELO" init --id DEST-C --scope 'src/**' --check ok >/dev/null && "$ROMPELO" check >/dev/null && "$ROMPELO" close >/dev/null ) || exit 2
 git -C "$A" worktree add -q -b otra "$W" >/dev/null 2>&1 || exit 2   # checkout de acme/alistado que NO está en la allowlist
+git -C "$A" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/produccion   # la rama por defecto del remoto
+P="$T/puente"; E="$T/vacio"; K="$T/fork"
+repo "$P" https://github.com/acme/puente.git || exit 2
+git -C "$P" remote add prod git@github.com:acme/alistado.git
+git -C "$P" remote add doble https://github.com/acme/libre.git && git -C "$P" config remote.doble.pushurl git@github.com:acme/alistado.git
+git -C "$P" config url.git@github.com:acme/alistado.git.insteadOf atajo:
+repo "$K" https://github.com/acme/fork.git || exit 2
+git -C "$K" remote add upstream git@github.com:acme/alistado.git
+mkdir -p "$E" && git -C "$E" init -q -b main && git -C "$E" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base   # sin remoto
+printf 'mutation { mergePullRequest(input: {pullRequestId: "X"}) { clientMutationId } }\n' > "$F/fusionar.graphql"
+printf 'query { viewer { login } }\n' > "$F/leer.graphql"
 
 # hook <cwd> <orden> [VAR=valor…] → salida del PreToolUse (env extra solo para el binario)
 hook() { local cwd="$1" orden="$2"; shift 2
@@ -82,7 +98,9 @@ niega "push sin argumentos desde main (remoto por defecto)" "$F" "git -C $A push
 niega "push a la URL de un repo alistado desde otro repo" "$N" "git push git@github.com:acme/alistado.git HEAD:main" "$FUERA"
 niega "remoto con variable" "$F" 'git -C '"$A"' push "$REMOTO" main' "$NOSE"
 niega "cd con variable" "$F" 'cd "$DIR" && git push origin main' "$NOSE"
-niega "remoto que no está en el config" "$F" "git -C $N push fantasma main" "$NOSE"
+# 29-11-2026: un nombre que no es un remoto, git lo toma como URL o ruta (medido: `git push --repo=prod rama` empuja
+# a la RUTA «rama»); una ruta local no publica en ningún repositorio
+pasa  "remoto que no está en el config: es una ruta local" "$F" "git -C $N push fantasma main"
 pasa  "push --dry-run" "$F" "git -C $A push --dry-run origin main"
 pasa  "push a una rama (no publica)" "$F" "git -C $A push origin otra"
 
@@ -127,25 +145,172 @@ niega "cd src && git push" "$A" "cd src && git push origin main" "DEST-A"
 echo "── consecuencia aceptada (28-11, Lead): una mención con destino alistado explícito, desde fuera, se niega"
 niega "echo 'gh pr merge -R alistado' desde fuera" "$F" "echo 'gh pr merge 3 -R acme/alistado'" "$FUERA"
 
+echo "── 29-11 · cambiar el cwd sin \`cd\` desnudo (Calidad, ataque del PR 25)"
+niega "builtin cd" "$N" "builtin cd $A && gh pr merge 3" "$DESTINO"
+niega "command cd y push" "$N" "command cd $A && git push origin main" "$DESTINO"
+niega "function f { cd …; }; f" "$N" "function f { cd $A; }; f; gh pr merge 3" "$DESTINO"
+niega "f() { cd …; } y la llamada después" "$N" "f() { cd $A; }; f && git push origin main" "$DESTINO"
+pasa  "función definida y no llamada: su cd no corre" "$N" "f() { cd $A; }; git push origin main"
+pasa  "función con cuerpo ( … ): el cd no sale" "$N" "f() ( cd $A ); f; git push origin main"
+niega "GH_REPO delante de una función" "$F" "f() { gh pr merge 3; }; GH_REPO=acme/alistado f" "$FUERA"
+niega "CDPATH" "$N" "CDPATH=$T; cd alistado && gh pr merge 3" "$DESTINO"
+niega "CDPATH delante del cd" "$N" "CDPATH=$T cd alistado && gh pr merge 3" "$DESTINO"
+niega "cd - vuelve al anterior" "$F" "cd $A; cd $N; cd -; git push origin main" "$DESTINO"
+pasa  "(cd …) no saca el cwd de la subshell" "$N" "(cd $A && ls); git push origin main"
+niega "trap ejecuta su orden" "$F" "trap 'gh pr merge 3 -R acme/alistado' EXIT" "$FUERA"
+
+echo "── 29-11 · exportar sin \`export\`"
+niega "declare -x" "$N" "declare -x GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "typeset -x" "$N" "typeset -x GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "set -a" "$N" "set -a; GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "setopt allexport (zsh)" "$N" "setopt allexport; GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "builtin export" "$N" "builtin export GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "readonly -x" "$N" "readonly -x GH_REPO=acme/alistado 2>/dev/null; gh pr merge 3" "$FUERA"
+niega "export X sin valor y X= después" "$N" "export GH_REPO; GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "reasignar una variable ya exportada" "$N" "export GH_REPO=acme/libre; GH_REPO=acme/alistado; gh pr merge 3" "$FUERA"
+niega "reasignar la GH_REPO de la sesión" "$N" "GH_REPO=acme/alistado; gh pr merge 3" "$FUERA" GH_REPO=acme/libre
+niega "GH_REPO con un valor que no conozco" "$N" 'GH_REPO=$(cat repo.txt) gh pr merge 3' "$NOSE"
+pasa  "declare sin -x no exporta" "$N" "declare GH_REPO=acme/alistado; gh pr merge 3"
+niega "export de una palabra que no conozco" "$N" 'export "$V"; gh pr merge 3' "$NOSE"
+
+echo "── 29-11 · la config de git que la orden cambia o pone delante"
+niega "git -c remote.origin.url" "$N" "git -c remote.origin.url=git@github.com:acme/alistado.git push origin main" "$FUERA"
+niega "git -c remote.origin.pushurl" "$N" "git -c remote.origin.pushurl=git@github.com:acme/alistado.git push origin main" "$FUERA"
+niega "git -c url.….insteadOf" "$N" "git -c url.git@github.com:acme/alistado.git.insteadOf=https://github.com/acme/libre.git push origin main" "$FUERA"
+niega "GIT_CONFIG_COUNT/KEY/VALUE en la orden" "$N" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=git@github.com:acme/alistado.git git push origin main" "$FUERA"
+niega "GIT_CONFIG_* en el entorno de la sesión" "$N" "git push origin main" "$FUERA" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=git@github.com:acme/alistado.git
+niega "git remote set-url y push en la misma orden" "$N" "git remote set-url origin git@github.com:acme/alistado.git && git push origin main" "$FUERA"
+niega "git config remote.….pushurl y push" "$N" "git config remote.origin.pushurl git@github.com:acme/alistado.git; git push origin main" "$FUERA"
+niega "git remote add y push" "$N" "git remote add prod2 git@github.com:acme/alistado.git && git push prod2 main" "$FUERA"
+pasa  "primer push de un repo nuevo (remote add a un repo sin alistar)" "$E" "git remote add origin https://github.com/acme/nuevo.git && git push -u origin main"
+niega "config escrita a mano en la misma orden" "$N" "sed -i '' 's/libre/alistado/' .git/config && git push origin main" "$NOSE"
+niega "remote rename y push" "$N" "git remote rename origin x && git push x main" "$NOSE"
+niega "config añadida con una redirección" "$N" "printf '[remote \"origin\"]\\n\\tpushurl = x\\n' >> .git/config && git push origin main" "$NOSE"
+
+echo "── 29-11 · remotos, pushurl e insteadOf del repo y de la config global"
+niega "remoto con nombre propio hacia el alistado" "$P" "git push prod main" "$FUERA"
+niega "pushurl manda sobre url" "$P" "git push doble main" "$FUERA"
+niega "insteadOf del repo" "$P" "git push atajo: main" "$FUERA"
+niega "insteadOf de ~/.gitconfig" "$N" "git push global: main" "$FUERA"
+niega "pushInsteadOf de un include de ~/.gitconfig" "$N" "git push inc: main" "$FUERA"
+pasa  "un fork con upstream al alistado: desplegar el fork" "$K" "npm run deploy"
+niega "  y empujar a ese upstream" "$K" "git push upstream main" "$FUERA"
+
+echo "── 29-11 · alias de git"
+niega "alias de ~/.gitconfig" "$F" "git -C $A sube origin main" "$DESTINO"
+niega "git -c alias.p=push dentro" "$A" "git -c alias.p=push p origin main" "DEST-A"
+niega "git -c alias.p=push hacia un remoto alistado" "$P" "git -c alias.p=push p prod main" "$FUERA"
+niega "alias ! que empuja" "$A" "git -c 'alias.q=!git push origin main' q" "DEST-A"
+pasa  "alias que no empuja" "$A" "git -c alias.st=status st"
+
+echo "── 29-11 · git push que toca main sin decir main"
+niega "git push a secas desde main" "$A" "git push" "DEST-A"
+niega "git push origin HEAD desde main" "$A" "git push origin HEAD" "DEST-A"
+niega "--all" "$A" "git push origin --all" "DEST-A"
+niega "--mirror" "$A" "git push origin --mirror" "DEST-A"
+niega "--all desde una rama que no es main" "$F" "git -C $W push origin --all" "$SIN"
+niega "--mirror desde una rama que no es main" "$F" "git -C $W push origin --mirror" "$SIN"
+niega "la rama actual por \$(git branch --show-current)" "$A" 'git push origin "$(git branch --show-current)"' "DEST-A"
+niega "la rama por defecto del remoto (refs/remotes/origin/HEAD)" "$A" "git push origin produccion" "DEST-A"
+niega "-o --dry-run: el --dry-run es el valor de -o" "$A" "git push -o --dry-run origin main" "DEST-A"
+pasa  "git push a secas desde otra rama, en un árbol sin alistar" "$F" "git -C $W push"
+pasa  "la rama actual por \$(…) desde otra rama" "$F" 'cd '"$W"' && git push origin "$(git branch --show-current)"'
+niega "cambiar de rama en la misma orden: ya no sé qué rama empuja" "$F" "cd $W && git checkout main && git push" "$SIN"
+pasa  "git push -n (ensayo)" "$A" "git push -n origin main"
+
+echo "── 29-11 · gh: formas que los patrones no ven"
+niega "gh pr -R x merge" "$F" "gh pr -R acme/alistado merge 3" "$FUERA"
+niega "gh -R x pr merge" "$F" "gh -R acme/alistado pr merge 3" "$FUERA"
+niega "--body --dry-run (el --dry-run es el cuerpo)" "$F" "gh pr merge 3 -R acme/alistado --body --dry-run" "$FUERA"
+niega "--subject --dry-run dentro" "$A" "gh pr merge 3 --subject --dry-run" "DEST-A"
+niega "-t \\--dry-run" "$F" 'gh pr merge 3 -R acme/alistado -t \--dry-run' "$FUERA"
+niega "gh api con la URL entera" "$F" "gh api https://api.github.com/repos/acme/alistado/pulls/3/merge -X PUT" "$FUERA"
+niega "gh api con URL entera y {owner}/{repo}, dentro" "$A" "gh api https://api.github.com/repos/{owner}/{repo}/pulls/3/merge -X PUT" "DEST-A"
+niega "gh api POST git/refs con ref=refs/heads/main" "$F" "gh api -X POST repos/acme/alistado/git/refs -f ref=refs/heads/main -f sha=abc" "$FUERA"
+niega "gh workflow run de despliegue" "$F" "gh workflow run deploy.yml -R acme/alistado" "$FUERA"
+niega "dispatches de un flujo de despliegue" "$F" "gh api repos/acme/alistado/actions/workflows/deploy.yml/dispatches -f ref=main" "$FUERA"
+niega "graphql con la mutación en un fichero" "$F" "gh api graphql -F query=@fusionar.graphql -f id=X" "graphql"
+niega "graphql con la consulta por la entrada" "$F" "gh api graphql -F query=@- < x" "graphql"
+pasa  "graphql que solo lee (fichero)" "$F" "gh api graphql -F query=@leer.graphql"
+pasa  "gh workflow run del CI" "$F" "gh workflow run ci.yml -R acme/alistado"
+pasa  "gh pr view" "$F" "gh pr view 3 -R acme/alistado"
+pasa  "gh api GET" "$F" "gh api repos/acme/alistado/pulls/3"
+pasa  "-R sin valor: gh sale con error" "$F" "gh pr merge 3 -R acme/libre --repo"
+niega "-R repetido: gh se queda con el último" "$F" "gh pr merge 3 -R acme/libre -R acme/alistado" "$FUERA"
+
+echo "── 29-11 · sin repositorio, sin remoto, en otra máquina"
+pasa  "repo sin remoto: git push origin main (git falla, no publica)" "$E" "git push origin main"
+pasa  "  y con -u" "$E" "git push -u origin main"
+pasa  "git push a una URL fuera de un repositorio (git falla antes de conectar, medido)" "$F" "git push git@github.com:acme/alistado.git HEAD:main"
+pasa  "gh pr merge sin -R fuera de un repositorio" "$F" "gh pr merge 3"
+niega "ssh: el git de la otra máquina no se atribuye" "$N" "ssh lab 'git push origin main'" "otra máquina"
+niega "ssh con cd absoluto: es la ruta de allí" "$F" "ssh lab 'cd /srv/app && git push origin main'" "otra máquina"
+niega "un directorio que se crea en la misma orden" "$F" "git clone x && cd x && git push origin main" "todavía no existe"
+pasa  "  pero a una rama que no es main no entrega en ningún repo" "$F" "git clone x && cd x && git push -u origin feature"
+pasa  "cd con variable y push a una rama" "$F" 'cd "$DIR" && git push origin feature'
+pasa  "remoto con variable y push a una rama" "$N" 'git push "$REMOTO" feature'
+pasa  "ssh y push a una rama" "$F" "ssh lab 'git push origin feature'"
+
+echo "── 29-11 · lo que la puerta no sabe leer, si podría entregar, se niega"
+niega "programa en una variable que no conozco" "$F" '$GH pr merge 3 -R acme/alistado' "no sé leer esta orden"
+niega "git en una variable" "$F" '"$G" push origin main' "no sé leer esta orden"
+niega "alias de la shell" "$F" "alias m='gh pr merge'; m 3 -R acme/alistado" "no sé leer esta orden"
+pasa  "programa en una variable que no entrega" "$F" '$EDITOR notas.txt'
+
+echo "── 29-11 · lo legítimo no se frena"
+pasa  "contrato cerrado: git push a secas" "$C" "git push"
+pasa  "contrato cerrado: push a main" "$C" "git push origin main"
+pasa  "git fetch" "$A" "git fetch origin"
+pasa  "push a una rama, repo alistado" "$A" "git push -u origin otra"
+pasa  "gh pr view dentro" "$A" "gh pr view 3"
+pasa  "gh pr create" "$A" "gh pr create --fill"
+
 echo "── fallos del propio análisis"
 niega "si el análisis del destino revienta en una entrega: niega con el motivo" "$F" "gh pr merge 3 -R acme/libre" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=analisis
 niega "si revienta la decisión (ya se sabe que entrega): niega, no sale con 1" "$F" "gh pr merge 3 -R acme/libre" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=decidir
 pasa  "y en una orden que no entrega no cambia nada" "$F" "ls" ROMPELO_PRUEBA_DESTINO_FALLA=analisis
+niega "fallo del análisis y los patrones no casan (command gh): niega igual" "$F" "command gh pr merge 3 -R acme/libre" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=analisis
+niega "fallo del análisis con env GH_REPO" "$N" "env GH_REPO=acme/alistado gh pr merge 3" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=analisis
+niega "un fallo en cualquier punto del gancho niega lo que podría entregar" "$F" "gh pr merge 3 -R acme/libre" "falló al buscar el destino" ROMPELO_PRUEBA_DESTINO_FALLA=gancho
+pasa  "  y deja lo que no puede entregar" "$F" "ls" ROMPELO_PRUEBA_DESTINO_FALLA=gancho
+niega "un análisis que se atasca niega al pasar el plazo" "$F" "gh pr merge 3 -R acme/libre" "TimeoutError" ROMPELO_PRUEBA_DESTINO_FALLA=plazo ROMPELO_PRUEBA_PLAZO=1
+pasa  "  y deja lo que no puede entregar" "$F" "ls" ROMPELO_PRUEBA_DESTINO_FALLA=plazo ROMPELO_PRUEBA_PLAZO=1
+SOLO_PY="$T/solo-python"; mkdir -p "$SOLO_PY"; ln -s "$(command -v python3)" "$SOLO_PY/python3"
+niega "sin git en el PATH: niega lo que entrega" "$F" "git -C $A push origin main" "falló al buscar el destino" PATH="$SOLO_PY"
+pasa  "  y deja lo demás" "$F" "ls" PATH="$SOLO_PY"
 
 echo "── en inglés, sin restos"
 niega "deny desde fuera en inglés" "$F" "gh pr merge 3 -R acme/alistado" "does not run in any checkout of it" ROMPELO_LANG=en
 niega "checkout sin alistar en inglés" "$W" "gh pr merge 3" "but this tree is not" ROMPELO_LANG=en
 out="$(hook "$F" "gh pr merge 3 -R acme/alistado" ROMPELO_LANG=en)"; printf '%s' "$out" | grep -q 'ningún checkout\|no puede juzgar\|Cumple lo que falta' && bad "queda español en el deny inglés" "$out" || ok "sin restos en español"
 
+echo "── el adaptador: si el binario no responde, lo que podría entregar no pasa"
+FALSO="$T/casa-falsa"; mkdir -p "$FALSO/rompelo/bin"; printf '#!/bin/sh\nexit 1\n' > "$FALSO/rompelo/bin/rompelo"; chmod +x "$FALSO/rompelo/bin/rompelo"
+adaptador() { python3 -c 'import json,sys;print(json.dumps({"session_id":"d","cwd":sys.argv[1],"hook_event_name":sys.argv[3],"tool_name":"Bash","tool_input":{"command":sys.argv[2]},"prompt":sys.argv[2]}))' "$F" "$1" "$2" \
+  | HOME="$FALSO" bash "$RAIZ_ROMPELO/adapters/claude/rompelo-hook.sh" >/dev/null 2>"$T/adaptador.err"; echo $?; }
+[ "$(adaptador 'gh pr merge 3 -R acme/alistado' PreToolUse)" = 2 ] && grep -q 'puede entregar' "$T/adaptador.err" && ok "binario roto + entrega: el adaptador sale con 2 (bloquea) y dice por qué" || bad "el adaptador deja pasar una entrega con el binario roto"
+[ "$(adaptador 'ls' PreToolUse)" = 0 ] && ok "binario roto + ls: sale con 0" || bad "el adaptador bloquea lo que no entrega"
+[ "$(adaptador 'despliega esto' UserPromptSubmit)" != 2 ] && ok "binario roto en UserPromptSubmit: no borra el mensaje del usuario" || bad "el adaptador bloquea un prompt"
+python3 - "$RAIZ_ROMPELO/adapters/claude/settings-fragment.json" <<'PY' && ok "settings-fragment: PreToolUse con onFailure=block (si el hook no arranca o pasa de plazo, bloquea)" || bad "settings-fragment sin onFailure=block en PreToolUse"
+import json, sys
+d = json.load(open(sys.argv[1]))
+hs = [h for g in d["hooks"]["PreToolUse"] for h in g["hooks"]]
+sys.exit(0 if hs and all(h.get("onFailure") == "block" for h in hs) else 1)
+PY
+
 echo "── el analizador solo ve las variables que cambian el destino"
-python3 - "$ROMPELO" <<'PY' && ok "ejecuciones() recibe solo GH_REPO, GIT_DIR, GIT_WORK_TREE y HOME" || bad "el analizador copia más entorno que la lista blanca"
+python3 - "$ROMPELO" <<'PY' && ok "ejecuciones() recibe solo la lista blanca, y de GIT_CONFIG_VALUE_n solo las que deciden el destino" || bad "el analizador copia más entorno que la lista blanca"
 import importlib.machinery, importlib.util, sys
 l = importlib.machinery.SourceFileLoader("rompelo_bin", sys.argv[1])
 s = importlib.util.spec_from_loader("rompelo_bin", l); m = importlib.util.module_from_spec(s); l.exec_module(m)
-env = {"CANARIO_SECRETO": "no-debe-viajar", "GH_REPO": "acme/x", "HOME": "/h", "PATH": "/bin"}
+env = {"CANARIO_SECRETO": "no-debe-viajar", "GH_REPO": "acme/x", "HOME": "/h", "PATH": "/bin", "GIT_CONFIG_COUNT": "2",
+       "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": "canario-en-cabecera",
+       "GIT_CONFIG_KEY_1": "remote.origin.url", "GIT_CONFIG_VALUE_1": "git@github.com:acme/y.git"}
 e = m.ejecuciones("gh pr merge 3", "/", env=env)["ejecs"][0]
 vistas = set(e["env"])
-sys.exit(0 if vistas <= set(m.ENV_DE_DESTINO) and "CANARIO_SECRETO" not in vistas and e["env"].get("GH_REPO") == "acme/x" else 1)
+valores = " ".join(str(v) for v in e["env"].values())
+sys.exit(0 if all(m.es_variable_de_destino(k) for k in vistas) and "CANARIO_SECRETO" not in vistas and "canario" not in valores
+         and e["env"].get("GH_REPO") == "acme/x" and e["env"].get("GIT_CONFIG_VALUE_1") == "git@github.com:acme/y.git" else 1)
 PY
 
 git -C "$A" worktree remove --force "$W" >/dev/null 2>&1
