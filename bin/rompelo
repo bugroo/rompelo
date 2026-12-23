@@ -3473,10 +3473,10 @@ def _frases(cmd):
     (`<<'EOF'`) y el cuerpo no se expande; sin comillas, un `$(…)` o unas comillas invertidas dentro del cuerpo SE
     EJECUTAN. En el texto, cada `$(…)` viva (fuera de comillas simples) queda cambiada por una marca, y lo que llevaba
     dentro va aparte: quien llama comprueba que solo lee. Los comentarios (`# …`) se quitan: no se ejecutan; una barra
-    invertida y un salto de línea, también (el shell los quita: `-ex\<salto>ec` es `-exec`). None si no se puede leer
+    invertida y un salto de línea, también (el shell los quita: `-ex\\<salto>ec` es `-exec`). None si no se puede leer
     con seguridad: comillas sin cerrar, una `$(…)` que no se entiende (`_fin_sustitucion`), un `<<` que no es un heredoc
     de delimitador sencillo (`<<EOF-1` acabaría en otra línea de la que aquí se cree) o un heredoc que se expande con
-    una línea acabada en `\` (la une con la siguiente, y esa puede ser la del final). Quien llama mira entonces el
+    una línea acabada en `\\` (la une con la siguiente, y esa puede ser la del final). Quien llama mira entonces el
     comando entero."""
     frases, buf, pend, sust = [], [], [], []
     i, n, q = 0, len(cmd), None
