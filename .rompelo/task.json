@@ -1,55 +1,251 @@
 {
   "schema": 1,
-  "id": "PRUEBAS-POR-REPO",
+  "id": "MEJORAS-2026-12",
   "estado": "cerrada",
-  "base": "49c73223a8dcb7f5be159c0c7bcf9521c438b056",
-  "descripcion": ".rompelo/pruebas.json: cada repo declara dónde viven sus pruebas",
+  "base": "a76bd76db275b96bb95c19bdb49cb20288929dd1",
+  "descripcion": "La puerta no confunde citar con entregar y ve las entregas con algo delante; un check rojo deja su salida; revisor independiente de solo lectura; fuera ocr",
   "scope_paths": [
     "bin/rompelo",
-    "checks/registry.json",
-    "docs/disparo.md",
+    "tests/**",
+    "checks/**",
+    "config/obliga.json",
+    "docs/**",
+    "README.md",
     "CHANGELOG.md",
-    "tests/rompelo-pruebas-repo-test.sh"
+    "adapters/skill/SKILL.md",
+    ".github/workflows/ci.yml",
+    ".gitignore"
   ],
   "checks": [
     "rompelo.tests",
-    "rompelo.revisar-tests",
+    "rompelo.observe-tests",
     "rompelo.disparo-tests",
     "rompelo.obliga-tests",
+    "rompelo.revisar-tests",
+    "rompelo.puerta-citas-tests",
+    "rompelo.salida-roja-tests",
+    "rompelo.revisar-independiente-tests",
+    "rompelo.instrumento-tests",
     "rompelo.portabilidad-tests",
+    "rompelo.init-base-tests",
     "rompelo.pruebas-repo-tests",
-    "rompelo.init-base-tests"
+    "rompelo.sin-var-pegada"
   ],
-  "toca_junta": false,
+  "toca_junta": true,
   "exige_prueba_en_diff": true,
-  "hallazgos": [],
+  "hallazgos": [
+    {
+      "id": "R1",
+      "texto": "Revisor, primera pasada: una sustitucion con comillas dentro se leia con las comillas de fuera y la orden se partia por donde no era; lo que venia detras del punto y coma dejaba de mirarse.",
+      "path": "bin/rompelo",
+      "linea": 3446,
+      "categoria": "bug",
+      "severidad": "high",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.puerta-citas-tests"
+    },
+    {
+      "id": "R2",
+      "texto": "Revisor, primera pasada: un argumento mal escrito tras --independiente (el modelo pegado con un igual, o cerrar detras) lanzaba el revisor de pago con el modelo por defecto en vez de dar error de uso.",
+      "path": "bin/rompelo",
+      "linea": 1986,
+      "categoria": "bug",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.revisar-independiente-tests"
+    },
+    {
+      "id": "R3",
+      "texto": "Revisor, segunda pasada: zsh calcula el indice que sigue a una expansion sencilla y ejecuta la sustitucion que lleve, aunque venga entre comillas simples; la puerta la daba por entendida.",
+      "path": "bin/rompelo",
+      "linea": 3752,
+      "categoria": "bug",
+      "severidad": "high",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.puerta-citas-tests"
+    },
+    {
+      "id": "R4",
+      "texto": "Revisor, segunda pasada: en zsh printf evalua como aritmetica el argumento de un formato numerico y ejecuta lo que lleve el indice de un parametro que exista; printf contaba como lector.",
+      "path": "bin/rompelo",
+      "linea": 3386,
+      "categoria": "bug",
+      "severidad": "high",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.puerta-citas-tests"
+    },
+    {
+      "id": "R5",
+      "texto": "Revisor, segunda pasada: una cifra de la bateria del revisor escrita a mano en el CHANGELOG no coincidia con la de la documentacion.",
+      "path": "CHANGELOG.md",
+      "linea": 26,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Cifra corregida. No hay comprobacion automatica de las cifras escritas a mano en la documentacion: se asume mientras se escriban a mano; no cambia el comportamiento de la herramienta."
+    },
+    {
+      "id": "R6",
+      "texto": "Revisor, tercera pasada: las tres herramientas iban en la opcion que solo quita la pregunta y se cargaban los ajustes del proyecto: medido con el CLI real, la sesion arrancaba con 20 herramientas, ejecutaba los ganchos del repo revisado y leia un fichero de fuera del repo.",
+      "path": "bin/rompelo",
+      "linea": 2015,
+      "categoria": "security",
+      "severidad": "high",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.revisar-independiente-tests"
+    },
+    {
+      "id": "R7",
+      "texto": "Revisor, tercera pasada (carrera): el manifiesto se leia antes de lanzar el revisor y se reescribia entero al volver: lo marcado o apuntado mientras miraba se perdia y un manifiesto cerrado mientras tanto volvia a abrirse.",
+      "path": "bin/rompelo",
+      "linea": 2062,
+      "categoria": "bug",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.revisar-independiente-tests"
+    },
+    {
+      "id": "R8",
+      "texto": "Revisor, tercera pasada: el apartado 6 decia 14 mutaciones y la tabla y el CHANGELOG 15; segunda vez que una cifra llevada a mano sale mal.",
+      "path": "docs/disparo.md",
+      "linea": 306,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Cifra corregida en el apartado 6, la tabla y el CHANGELOG (15). Mismo riesgo que R5: cifras llevadas a mano, sin comprobacion automatica; se asume porque solo afecta a la documentacion."
+    },
+    {
+      "id": "R9",
+      "texto": "Revisor, cuarta pasada: un .env con seguimiento que cambie en la tarea viajaba entero en el fichero del diff, aunque el revisor tenga negado leerlo.",
+      "path": "bin/rompelo",
+      "linea": 2019,
+      "categoria": "security",
+      "severidad": "low",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.revisar-independiente-tests"
+    },
+    {
+      "id": "R10",
+      "texto": "Revisor, quinta pasada: una mutacion cuya bateria no llega a su resumen (fuente que no compila, plazo, entorno) contaba como vista y el check salia en verde sin que ningun caso la hubiera visto.",
+      "path": "tests/revisar-independiente-mutaciones.py",
+      "linea": 127,
+      "categoria": "test",
+      "severidad": "medium",
+      "disposicion": "aceptado",
+      "nota": "Arreglado: una mutacion sin evaluar cuenta como fallo y el check sale en rojo. Visto fallar con un control fuera del repo (antes decia vista y salia 0; ahora NO EVALUADA y sale 1). Se asume que el guion de mutaciones no tiene prueba automatica propia dentro del repo."
+    },
+    {
+      "id": "R11",
+      "texto": "Revisor, quinta pasada: un fuente mutado que no compila o no carga contaba como vista sin haber pasado por ningun caso de la bateria.",
+      "path": "tests/puerta-citas-mutaciones.py",
+      "linea": 212,
+      "categoria": "test",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Arreglado: un fuente mutado que no carga cuenta como fallo (NO CARGA). Mismo control fuera del repo que R10, salida 1. Se asume que el guion de mutaciones de la puerta no tiene prueba automatica propia dentro del repo."
+    },
+    {
+      "id": "P1",
+      "texto": "Propio, contraste con los shells: unas comillas o una barra en la orden bastaban para que el patron no la reconociera (el programa entre comillas, una barra delante, la ruta de -C entre comillas).",
+      "path": "bin/rompelo",
+      "linea": 3814,
+      "categoria": "bug",
+      "severidad": "high",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.puerta-citas-tests"
+    },
+    {
+      "id": "P2",
+      "texto": "Propio: al mirar cada tramo como lo recibe el programa, una palabra con espacios dentro (una ruta entre comillas) se partia en dos y el patron dejaba de casar.",
+      "path": "bin/rompelo",
+      "linea": 3814,
+      "categoria": "bug",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.puerta-citas-tests"
+    },
+    {
+      "id": "P3",
+      "texto": "Propio, contraste con los shells: en una orden que no se puede leer (un heredoc sin cerrar) una comilla suelta tapaba unas comillas invertidas que el shell si ejecuta.",
+      "path": "bin/rompelo",
+      "linea": 3831,
+      "categoria": "bug",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.puerta-citas-tests"
+    },
+    {
+      "id": "P4",
+      "texto": "Propio, primera corrida completa de las mutaciones del revisor: ignorar el error del CLI cuando trae un JSON bien formado no lo veia ningun caso (33 vistas de 34).",
+      "path": "tests/revisar-independiente-test.sh",
+      "linea": 100,
+      "categoria": "test",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.revisar-independiente-mutaciones"
+    },
+    {
+      "id": "P5",
+      "texto": "Propio, dos sobreafirmaciones sobre las 8 ordenes que pasan a juzgarse: primero decia que 5 eran entregas que no se veian; despues, que 3 se ejecutaron de verdad, dos de ellas un guion de salida a produccion. Leidas una a una: una subida de prueba sobre un repo temporal, dos de un guion de solo lectura cuyo nombre casa con el patron, y 5 citas. Ninguna es una entrega de verdad.",
+      "path": "docs/disparo.md",
+      "linea": 129,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Texto corregido en la documentacion, el CHANGELOG y la descripcion del cambio tras leer las 8 ordenes una a una. Es prosa: no hay comprobacion automatica; se asume."
+    },
+    {
+      "id": "P6",
+      "texto": "Propio, relectura final: el check nuevo de mutaciones del revisor no cabia en el plazo por defecto (900 s): una bateria sola tarda 61 s con la maquina cargada y son 39; habria salido como instrumento cortado.",
+      "path": "checks/registry.json",
+      "linea": 211,
+      "categoria": "test",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.revisar-independiente-mutaciones"
+    },
+    {
+      "id": "P7",
+      "texto": "Propio, relectura final: las cifras del motivo (838 transcripciones, 48 de 74, 65 por ciento) eran de la primera medida y no coincidian con la evidencia final (839, 48 de 75, 64 por ciento) en el codigo, la documentacion y el CHANGELOG.",
+      "path": "docs/disparo.md",
+      "linea": 41,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Cifras igualadas a la evidencia final (839, 48 de 75, 64 por ciento) en el codigo, la documentacion y el CHANGELOG. Cifras a mano, sin comprobacion automatica; se asume."
+    }
+  ],
   "_ayuda": "No se edita a mano: `rompelo hallazgo <id> confirmado|rechazado|aceptado …`, `rompelo afirmar …`, `rompelo revisar --revisado|--saltado|--hallazgo …`. Lo concede código, no el modelo.",
-  "segunda_pasada": "revisión con manifiesto sobre v2:10db8ee1343162d0: 5 revisado(s), 0 saltado(s), 0 hallazgo(s) (evidence/revision.json)",
+  "segunda_pasada": "revisión con manifiesto sobre v2:054cb346adc111e4: 23 revisado(s), 0 saltado(s), 18 hallazgo(s) (evidence/revision.json)",
   "obligaciones_efectivas": {
-    "nivel": 2,
-    "nivel_desde": "2026-09-16T13:21:10+00:00",
-    "perfiles": [
-      "auth",
-      "junta",
-      "secretos"
-    ],
+    "nivel": 0,
+    "nivel_desde": null,
+    "perfiles": [],
     "permisos": [],
     "checks": [
       "rompelo.tests",
-      "rompelo.revisar-tests",
+      "rompelo.observe-tests",
       "rompelo.disparo-tests",
       "rompelo.obliga-tests",
+      "rompelo.revisar-tests",
+      "rompelo.puerta-citas-tests",
+      "rompelo.salida-roja-tests",
+      "rompelo.revisar-independiente-tests",
+      "rompelo.instrumento-tests",
       "rompelo.portabilidad-tests",
-      "rompelo.pruebas-repo-tests",
       "rompelo.init-base-tests",
-      "rompelo.observe-tests"
+      "rompelo.pruebas-repo-tests",
+      "rompelo.sin-var-pegada",
+      "rompelo.puerta-mutaciones-tests",
+      "rompelo.revisar-independiente-mutaciones"
     ],
     "toca_junta": true,
     "toca_exterior": false,
     "exige_prueba_en_diff": true,
     "obliga": {
-      "rompelo.observe-tests": "obliga: bin/rompelo"
+      "rompelo.puerta-mutaciones-tests": "obliga: bin/rompelo",
+      "rompelo.revisar-independiente-mutaciones": "obliga: bin/rompelo"
     },
-    "fecha": "2026-11-16T10:18:03+00:00"
+    "fecha": "2026-12-23T21:15:17+00:00"
   }
 }
