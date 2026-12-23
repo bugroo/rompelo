@@ -158,53 +158,6 @@
    "incidents/**"
   ]
  },
- "ocr.review": {
-  "argv": [
-   "ocr-rompelo"
-  ],
-  "cwd": "repo",
-  "triestado": true,
-  "min_lineas": 1,
-  "timeout": 1800,
-  "control_positivo": {
-   "argv": [
-    "python3",
-    "checks/ocr-control-positivo.py"
-   ],
-   "cwd": "rompelo"
-  },
-  "descripcion": "revisión LLM del diff de la tarea con ocr (alibaba/open-code-review) vía checks/ocr-review.py: 0 sin hallazgos >= OCR_UMBRAL (medium) · 1 hallazgos, cada uno con disposición · 2 no pudo mirar (sin ocr, sin ficheros, subagente caído). ocr solo devuelve 0, el código lo pone el envoltorio. ~/bin/ocr-rompelo → checks/ocr-review.py",
-  "no_afecta": [
-   "docs/**",
-   "*.md",
-   "corpus/**",
-   "incidents/**"
-  ],
-  "solo_local": true
- },
- "rompelo.ocr-review-tests": {
-  "argv": [
-   "bash",
-   "tests/ocr-review-test.sh"
-  ],
-  "cwd": "rompelo",
-  "min_lineas": 5,
-  "control_positivo": {
-   "argv": [
-    "python3",
-    "tests/control-positivo.py",
-    "ocr-review"
-   ],
-   "cwd": "rompelo"
-  },
-  "descripcion": "batería del envoltorio de ocr con un ocr falso (sin LLM); vista en rojo con dos mutantes el 16-09-2026",
-  "no_afecta": [
-   "docs/**",
-   "*.md",
-   "corpus/**",
-   "incidents/**"
-  ]
- },
  "rompelo.disparo-tests": {
   "argv": [
    "bash",
@@ -302,6 +255,87 @@
   "min_lineas": 10,
   "triestado": true,
   "descripcion": "pruebas del repo en .rompelo/pruebas.json: se suman a las de siempre, el contrato manda, malformado bloquea, borrar no cubre; vista en rojo con 4 mutaciones (16-11-2026)",
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
+ "rompelo.puerta-citas-tests": {
+  "argv": [
+   "python3",
+   "tests/puerta-citas-test.py"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 1,
+  "triestado": true,
+  "descripcion": "la puerta ante texto citado y entregas con algo delante: cada orden de tests/puerta-citas-casos.json por el gancho real, con las dos configuraciones (23-12-2026; cifras en docs/disparo.md)",
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
+ "rompelo.puerta-mutaciones-tests": {
+  "argv": [
+   "python3",
+   "tests/puerta-citas-mutaciones.py"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 1,
+  "triestado": true,
+  "descripcion": "cada regla de la puerta ante texto citado, vista fallar: una mutación por regla de bin/rompelo, y la batería de casos tiene que verla; un trozo que ya no está en el fuente también falla (23-12-2026)",
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
+ "rompelo.salida-roja-tests": {
+  "argv": [
+   "bash",
+   "tests/salida-roja-test.sh"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 5,
+  "triestado": true,
+  "descripcion": "un check rojo deja la cola de su salida en state/salidas (modo 600, fuera del repo y de la evidencia) y no la imprime (23-12-2026)",
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
+ "rompelo.revisar-independiente-tests": {
+  "argv": [
+   "bash",
+   "tests/revisar-independiente-test.sh"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 10,
+  "triestado": true,
+  "descripcion": "`rompelo revisar --independiente` con un revisor doble (sin LLM): solo lectura, modelo fijado, diff en fichero temporal fuera del repo, hallazgos RI-n al manifiesto y al contrato, y no poder mirar nunca es «sin hallazgos» (23-12-2026; cifras en docs/disparo.md)",
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
+ "rompelo.revisar-independiente-mutaciones": {
+  "argv": [
+   "python3",
+   "tests/revisar-independiente-mutaciones.py"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 1,
+  "triestado": true,
+  "timeout": 3600,
+  "descripcion": "cada regla del revisor independiente, vista fallar: una mutación por regla de bin/rompelo, y la batería con el revisor doble tiene que verla; un trozo que ya no está en el fuente también falla (23-12-2026)",
   "no_afecta": [
    "docs/**",
    "*.md",

@@ -20,7 +20,9 @@ out="$("$ROMPELO" check 2>&1)"
 f="$(find "$ROMPELO_HOME/state/salidas" -type f -name 'ko.log' 2>/dev/null | head -1)"
 [ -n "$f" ] && ok "el check rojo deja su salida en state/salidas" || bad "no hay fichero de salida del check rojo" "$out"
 [ -n "$f" ] && grep -q 'MARCA-DE-LA-SALIDA prueba-tal' "$f" && ok "el fichero lleva la cola de la salida" || bad "el fichero no lleva la salida"
-[ -n "$f" ] && [ "$(stat -f '%Lp' "$f" 2>/dev/null || stat -c '%a' "$f")" = "600" ] && ok "modo 600" || bad "el fichero no es 600"
+# El modo, por python: `stat -f` es el formato en macOS y «el sistema de ficheros» en Linux, donde imprimía de más y
+# la comparación fallaba siempre (habría salido en rojo en el CI, que corre en Linux).
+[ -n "$f" ] && [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$f")" = "0o600" ] && ok "modo 600" || bad "el fichero no es 600"
 case "$f" in "$R"/*) bad "el fichero está DENTRO del repo";; *) ok "el fichero está fuera del repo";; esac
 echo "$out" | grep -q "la cola de su salida queda en" && ok "check dice dónde queda" || bad "check no dice dónde queda la salida" "$out"
 echo "$out" | grep -q 'MARCA-DE-LA-SALIDA' && bad "check IMPRIME la salida del comando (puede llevar un secreto)" "$out" || ok "check no imprime la salida"

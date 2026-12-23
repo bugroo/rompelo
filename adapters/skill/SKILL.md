@@ -46,9 +46,12 @@ desplegar. Antes de desplegar:
    puerta juzga al acabar ese turno, y te adelanta lo que falta al empezar. No intentes rodear el deny (otro comando,
    `--no-verify`, editar la evidencia): cumple lo que pide y vuelve a lanzar el comando. El comando que publica va
    **solo**: un `pnpm test && gh pr merge` se deniega entero. Leer o buscar el texto de una entrega ya no se deniega
-   (`grep 'gh pr merge'`, `sed -n '1,40p' scripts/desplegar.sh`, un `cat <<'EOF'` que solo imprime: desde el
-   23-12-2026 la puerta mira solo lo que puede ejecutarse); sí se deniega si ese texto se ESCRIBE a un fichero en un
-   comando que además lanza algo (escribe el documento con la herramienta de edición). Si el contrato ya
+   (`grep 'gh pr merge'`, `sed -n '1,40p' scripts/desplegar.sh`, un `cat <<'EOF'` que solo imprime) cuando la puerta
+   entiende la orden ENTERA, y solo entiende una orden que LEE: lectores y `gh`. Si en la misma orden hay algo que no
+   conoce (`bash`, `ssh`, `python3`, `test`, `printf`, un guion, un bucle, una asignación `X=…`, un `$(…)` que no solo
+   lee o que no cabe en una línea, un `${X:-…}`) o un tramo escribe en un fichero (`> relevo.md`), la mira entera,
+   comillas incluidas, como antes del 23-12-2026: pon las búsquedas en una orden aparte, sin variables, y escribe
+   los textos que citan una entrega con la herramienta de escribir ficheros. Si el contrato ya
    está cerrado y has cambiado algo después, la puerta no lo juzga por turnos: abre un contrato nuevo para ese cambio
    (`rompelo init --force`). El observador (`PostToolUse`) mira solo (y solo cuenta lo que ESCRIBE: leer un fichero
    no es editarlo); a nivel 2 exigirá una segunda pasada con manifiesto (punto 5) y, según el perfil, cruce o
@@ -65,6 +68,9 @@ desplegar. Antes de desplegar:
      `rompelo revisar --saltado --motivo '<por qué>' <ruta>...`, `rompelo revisar --hallazgo <id> --path <ruta>
      --linea <n> --categoria <bug|security|…> --severidad <critical|high|medium|low> --texto '<qué falla>'`; después
      `rompelo revisar --cerrar`. Los hallazgos pasan al contrato sin disposición: dales una con `rompelo hallazgo`.
+     Opcional, antes de cerrar y cuando el cambio lo merezca (junta, auth, datos, muchos ficheros): `rompelo revisar
+     --independiente` lanza un revisor de solo lectura en contexto nuevo y apunta lo que ve como `RI-n`. No revisa
+     por ti ni marca ficheros; cada `RI-n` se comprueba en el código antes de confirmarlo o rechazarlo.
    - Si hay junta: `rompelo cruce --nota '<qué cruzas>' -- <comando real>` o `--id <check del registro>`.
      Una petición real por el camino real, no un mock.
    - `rompelo close`. Imprime el informe: qué se comprobó, qué no se pudo, qué queda a cargo del usuario.

@@ -37,28 +37,126 @@ versionar, pisa clave a clave) y el campo `disparo` del contrato (`rompelo init 
   separador de shell delante). Los patrones siguen siendo expresiones regulares (sin mayúsculas), ahora sobre
   cada tramo; `git -C dir commit` casa igual.
 - **Texto citado (23-12-2026).** Hasta ese día, si la entrega solo aparecía citada (un `grep 'gh pr merge'`, un
-  `sed -n '1,40p' scripts/desplegar.sh`, un `cat <<'EOF'` que escribía un documento) la puerta denegaba igual. Medido
-  sobre 30 días de uso (853 transcripciones): 41 de 65 denegaciones (63 %) eran citas. Ahora la búsqueda se hace solo
-  en lo que puede llegar a ejecutarse: se saca la frase (hasta `;`, `&&`, `||`, `&` o salto de línea) cuya tubería
-  ENTERA son lectores que no ejecutan lo que reciben (`grep`, `cat`, `head`, `sed -n '…p'`, `git log|show|diff|grep`,
-  `gh pr view`, `rompelo afirmar|revisar`, un `python3 -` que no lanza procesos…), con los heredocs que la alimentan.
-  Todo lo demás se mira como antes, comillas incluidas. Límites, a propósito (ante la duda, se mira):
-  - una frase con `$(…)` que no sea solo lectura, comillas invertidas vivas o `<(…)` se mira entera; un heredoc sin
-    comillas en el delimitador (`<<EOF`) con una sustitución dentro, también (se expande, o sea, se ejecuta);
-  - lo que un lector ESCRIBE (`cat > x.sh <<'EOF'`, `echo … > x`, `tee`) se mira si en el mismo comando hay cualquier
-    programa que no sea lector ni `cp|mv|rm|ln|curl|gh` (podría ejecutar el fichero): `cat > notas.md <<'EOF' …` seguido
-    de `git commit` se sigue denegando si el texto nombra una entrega. Escribir el documento con la herramienta de
-    edición, o en un comando aparte, lo evita;
-  - un programa con ruta que no es del sistema (`./grep`) no es un lector.
-  Reproducido sobre las 126.766 órdenes distintas de esas transcripciones: 121 de las 395 que la puerta juzgaba dejan
-  de juzgarse, todas citas; **0 entregas de verdad dejan de verse** (`tests/puerta-citas-test.py`, 181 casos por el
-  gancho real; el arnés de la reproducción no vive en este repo).
+  `sed -n '1,40p' scripts/desplegar.sh`, un heredoc con el relevo) la puerta denegaba igual. Medido sobre 30 días de
+  uso (839 transcripciones): 48 de 75 denegaciones (64 %) eran citas. Ahora la puerta deja de mirar **solo cuando
+  entiende la orden entera, y solo entiende una cosa: una orden que lee**. Cada frase (hasta `;`, `&&`, `||`, `&` o
+  salto de línea) tiene que ser, tramo a tramo de su tubería, una de dos cosas:
+  - un **lector** que no ejecuta lo que recibe: `grep`, `cat`, `head`, `sort`, `echo`, `find` sin `-exec`, `sed -n
+    '…p'` o `sed 's/a/b/'` (sin `-i`, `-e`, ni las banderas `e` y `w`), `rg` sin `--pre`, `git log|show|diff|grep|fetch…`
+    (sin `-O`, tampoco agrupada como `-nO…`, ni `--upload-pack`, ni un remoto `ayudante::`), `gh pr
+    view|list|checks|diff`, `gh api` sin método ni campos (tampoco pegados: `-iXPOST`), `rompelo
+    afirmar|revisar|hallazgo`;
+  - un **`gh` que no solo lee** (`gh pr merge`, `gh pr comment`, una extensión). Su frase SÍ se mira, con sus heredocs.
+  Y **ningún tramo puede escribir en un fichero**: una redirección que no vaya a `/dev/null` ni a otro descriptor,
+  `sort -o`, `git … --output`, `find -fprintf`, `uniq entrada salida`.
+  En cuanto aparece **cualquier otra cosa** se mira la orden ENTERA como antes, comillas incluidas:
+  - un programa que no está en esas listas (`bash`, `ssh`, `make`, `./x.sh`, `xargs`, `awk`, `tee`, `cp`, `curl`,
+    `mkdir`, `touch`, `chmod`, `[`, `test`, `printf`), un intérprete (`python3`, `node`), una palabra de shell (`{`,
+    `if`, `for`, `exec`), un paréntesis suelto, un programa con ruta que no es del sistema (`./grep`,
+    `/usr/bin/../../tmp/cat`);
+  - una **asignación** (`X=…`, también `n=$(grep -c … f)`), o una variable de entorno delante de un lector
+    (`GIT_EXTERNAL_DIFF=… git diff`);
+  - una sustitución que no es de solo lectura: `$(…)` con algo que no es un lector, o con otra expansión, un
+    paréntesis, un salto de línea o un `#` dentro; comillas invertidas; `<(…)`. O una **expansión que no sea
+    `$NOMBRE`, `${NOMBRE}`, una posicional o una especial** (`$1`, `$@`, `$?`): `${X:-…}`, `${X:1}`, `${a[i]}`,
+    `${X@P}`, `$[…]`, `$'…'` y, en zsh, `$=X`, `$~X`, `${(e)X}` o una sencilla con un índice detrás (`$X[…]`,
+    `$#X[…]`);
+  - un `<<` que no es un heredoc limpio, o un heredoc sin comillas en el delimitador con una sustitución, con una de
+    esas expansiones o con una línea acabada en `\`.
+  Así, lo que un lector imprime o guarda no puede acabar en algo que lo ejecute sin que se mire: `{ echo '…'; } |
+  ssh host bash`, `echo '…' > x.sh; bash x.sh`, `X='…'; $X`, `printf '[core]…' >> .git/config; git status`, un `grep`
+  escrito delante en el `PATH`.
+  Una cosa más hace que una orden de lectores **tampoco se entienda**: algo que el shell **expande** dentro de un
+  lector que lo es **según sus argumentos** (`rg sed sort find git gh rompelo`): una variable, una sustitución,
+  unas llaves con coma o con `..`, o un comodín. La opción que lo vuelve ejecutor puede salir de ahí (`git fetch
+  $OPT="$X"`, `find . {-exec,sh,-c,'…',\;}`, `find . -e* …` con un fichero que se llame `-exec`). En `grep "$P"
+  docs/*.md` o `cat "$F"` no importa: no ejecutan nada. `@{u}` y `HEAD^{tree}` no se expanden y se entienden.
+  **Por qué no se entienden las asignaciones ni las expansiones que calculan.** bash evalúa como aritmética el
+  desplazamiento de `${S:…}`, un índice, `$[…]`, el nombre que recibe `test -v` o `printf -v` y el valor que se
+  asigna a `OPTIND` (en bash 5, también a `RANDOM`); y si lo evaluado lleva `a[$(orden)]`, ejecuta la orden. Con
+  asignaciones, ese valor se arma por piezas en una orden que solo tiene lectores (`A='a[$'; B='(gh pr merge 5)]';
+  E="$A$B"; echo "${S:$E}"`), sin que `$(` aparezca escrito en ninguna parte. Sin ellas queda `$_` (el último
+  argumento de la orden anterior), que arma lo mismo: por eso tampoco se entiende ninguna expansión que calcule, ni
+  `test`: en bash ≥ 4.3 `test -v 'a[$''(orden)]'` ejecuta la orden aunque el índice venga entre comillas simples y
+  sin un `$(` escrito de una pieza.
+  **zsh calcula más que bash.** Evalúa como aritmética el argumento de un formato numérico de `printf` (`%d`, `%x`,
+  `%f`, un ancho con `*`) y el índice que sigue a una expansión sencilla (`$HOME[…]`, `$@[…]`, `$#HOME[…]`); y al
+  calcular el índice de un parámetro que EXISTE ejecuta la sustitución que lleve, aunque venga entre comillas
+  simples: `printf '%d' 'path[$(orden)]'` y `echo $HOME['$(orden)']` ejecutan la orden (con un nombre sin definir,
+  no: por eso la primera medida no lo vio). También ejecutan `printf -v` y `${(e)X}`. Por eso `printf` no se
+  entiende con ningún formato, ni una expansión sencilla con un `[` detrás. Los demás lectores que el shell trae
+  dentro (`echo`, `cd`, `pwd`, `true`, `:`, `which`) no evalúan lo que reciben (medido).
+  Todo comprobado ejecutándolo en bash 3.2, bash 5.2, bash 5.3 y zsh 5.9, con un fichero como marca (un mensaje de
+  error que repite el argumento no lo crea).
+  La orden se lee como la lee el shell: una barra y un salto de línea desaparecen (`-ex\<salto>ec` es `-exec`), un
+  carácter escapado es texto (tras `a\ ` un `#` no empieza un comentario, y `\>&` no es una redirección), y un
+  heredoc se cierra con su delimitador y nada más (un espacio detrás, o un tabulador delante sin `<<-`, y el cuerpo
+  sigue). Un `#` empieza un comentario donde empieza una palabra, mirando lo que QUEDA delante: `x \<salto># …` es
+  `x # …`, un comentario. Y dentro de una `$(…)` las comillas empiezan de cero, aunque ella vaya entre comillas
+  dobles (`"$(echo "'")"` es una palabra): por eso la sustitución se lee aparte, y solo se entiende la de una línea
+  sin comentarios, donde una comilla es siempre una comilla.
+  Es una lista de lo que se ENTIENDE, no de lo que es peligroso, y salió en siete vueltas el mismo día; lo que cada
+  una entendía de más se midió sobre el mes antes de quitarlo:
+  1. enumeraba lo peligroso (un lector que escribe, un ejecutor en la misma orden): el revisor independiente,
+     corrido sobre ese cambio, le encontró siete entregas que se escapaban;
+  2. entendía también `python3 -c`, `node -e` y las órdenes que escriben: hacía falta saber qué código no lanza nada
+     y qué programa carga lo que otro escribió, y el revisor volvió a encontrarle escapes (el código por una tubería,
+     un `#` tras un espacio escapado). Libraba 12 órdenes más (77 frente a 65);
+  3. lectores, asignaciones y `gh`: releída, dejaba pasar formas de zsh (`$=X` parte el valor en palabras), opciones
+     cortas agrupadas (`git grep -nO<orden>`, `gh api -iXPOST`) y un `touch -- -exec` recogido después por un comodín
+     (`mkdir`, `touch`, `mktemp` y `chmod` dejaron de contar como lectores);
+  4. seguía entendiendo las asignaciones y cualquier expansión: lo de arriba. Entender las asignaciones libraba 2
+     órdenes más (65 frente a 63);
+  5. sin asignaciones. Dos reglas que con la quinta ya no se podían ver fallar (las comillas `$'…'` y el `#` dentro
+     de `${…}`) se quitaron: las cubre la de las expansiones. Releída y pasada otra vez por el revisor, tenía dos
+     clases de escape: `test -v` evalúa lo que recibe aunque venga entre comillas simples, y el lector de shell de la
+     puerta no leía como el shell una sustitución con comillas dentro, un heredoc o un comentario dentro de ella, ni
+     un comentario tras una continuación de línea (la orden se partía por donde no era);
+  6. `test` fuera (no libraba ninguna orden) y cada `$(…)` leída con sus propias comillas. Cada escape
+     encontrado es un caso de la batería. Como estos fallos salían de leer el shell «a mano», la sexta se contrastó
+     además con los shells de verdad: órdenes generadas con las piezas que confunden a un lector (comillas, barras,
+     comentarios, heredocs, sustituciones), las que la puerta anterior deniega y esta deja pasar, EJECUTADAS en zsh
+     5.9, bash 3.2 y bash 5.3 en un cajón con un `gh` falso que apunta si lo llaman con `pr merge`. El revisor,
+     corrido otra vez, encontró lo que ni la relectura ni ese contraste veían: zsh calcula donde bash no;
+  7. la de ahora: `printf` fuera y una expansión sencilla con índice, tampoco. Entender `printf` no libraba ninguna
+     orden del mes (las mismas 66 con él y sin él). El contraste con los shells genera ya esas formas: de 28.819
+     órdenes que la puerta anterior deniega y esta deja pasar, ninguna llama al `gh` falso; sobre la sexta vuelta
+     encuentra 416, todas en zsh, y sobre la versión de antes de la sexta, 5 en 9.965. Ese contraste encontró además
+     `\gh pr merge 5` tras un comentario: la puerta decidía que el tramo era un `gh` con las comillas quitadas y
+     buscaba la entrega en el texto escrito, donde `\gh` no casa (ver «Comillas en la orden», abajo).
+  Reproducido sobre las 128.599 órdenes distintas de esas transcripciones: de las 458 que la puerta juzgaba, 66 dejan
+  de juzgarse (64 citas y 2 `rompelo init` con un guion en `--scope`) y **0 entregas de verdad dejan de verse**. Otras
+  8 que no se juzgaban pasan a juzgarse, y ninguna es una entrega de verdad: 3 se ejecutaron y casan con un patrón
+  (un `git -C "<ruta>" push origin main` de prueba sobre un repo temporal y, dos veces, un guion de solo lectura
+  cuyo nombre casa con `…deploy`, con una variable delante) y 5 son citas dentro de órdenes que ya se miraban enteras
+  (un fichero escrito con un heredoc y cuatro heredocs de `python3`), donde ahora se reconocen más formas de escribir
+  la entrega. De las 48 citas denegadas en su día, 21 ya no se denegarían. Las 27 que quedan van en órdenes que
+  escriben (un heredoc a un fichero) o con algo que la puerta no entiende (un heredoc de python, `bash -c`, `ssh`, un
+  bucle): ahí la búsqueda sigue yendo aparte, o el texto se escribe con la herramienta de escribir ficheros. Dos
+  baterías:
+  `tests/puerta-citas-test.py` (352 órdenes, 697 casos por el gancho real) y `tests/puerta-citas-mutaciones.py` (105
+  mutaciones, una por regla; el arnés de la reproducción y el del contraste con los shells no viven en este repo).
+  Lo que la puerta no ve, ni antes ni ahora: un guion escrito con otra herramienta y lanzado en otra orden por su
+  nombre, y una entrega escrita de forma que el patrón no la reconoce (`gh $(echo pr) merge`, `G=gh; $G pr merge`, un
+  alias de git o de gh, un texto codificado). Medido con el mismo contraste sin la puerta anterior de referencia («si
+  un shell ejecuta la entrega, la puerta la deniega»): de 15.911 órdenes que la puerta deja pasar, 3 la ejecutan, las
+  tres solo en bash ≥ 5.2 y por lo mismo: un heredoc dentro de una `$(…)` con una línea que empieza por el delimitador
+  y lleva un `)` (bash corta ahí el heredoc y ejecuta el resto de la línea). La puerta anterior tampoco las denegaba.
+  La puerta frena a quien entrega sin haber cerrado, no a quien se propone rodearla.
 - **Lo que va delante de la orden (23-12-2026).** Los patrones exigen la orden al principio del tramo, así que
   `for n in 1 2; do gh pr merge $n; done`, `CI=1 gh pr merge 5`, `time bash scripts/deploy.sh` o
   `/opt/homebrew/bin/gh pr merge 5` PASABAN sin mirar. Ahora cada tramo se prueba también sin lo que puede llevar
   delante: palabra de shell (`do`, `then`, `else`, `if`, `while`, `!`, `{`), `time|command|exec|nohup|rtk`, variables
   (`VAR=x`), `env`, `sudo`, `nice|timeout|xargs` con sus opciones, y la ruta del programa. En los 30 días medidos
   ninguna entrega con los patrones vigentes pasó por ahí (con los de antes del 28-10, 70 commits y pushes sí).
+- **Comillas en la orden (23-12-2026).** Los patrones miran el texto escrito, y el shell quita las comillas y las
+  barras antes de lanzar nada: `git -C "$D/r" push origin main` (las comillas de la ruta partían el tramo; en el mes
+  medido, una orden real, de prueba), `'git' push origin main`, `\gh pr merge 5`, `gh 'pr' merge 5` y
+  `'/opt/homebrew/bin/gh' pr merge 5` PASABAN. Ahora cada tramo se mira también como lo recibe el programa (sus
+  palabras con las comillas y las barras quitadas; una palabra con espacios sigue siendo una), se entienda la orden
+  o se mire entera. Un argumento citado sigue siendo un argumento: `echo 'gh' pr merge 5 > notas.txt` no entrega
+  nada (la orden es `echo`). Y en una orden que no se puede leer (un heredoc sin cerrar, unas comillas sin pareja)
+  toda comilla invertida cuenta como viva: no se sabe qué es comilla y qué es cuerpo de un heredoc.
 - Sigue sin verse, y no se arregla con expresiones regulares: una entrega con la orden calculada (`$(which gh) pr
   merge`), una lista de argumentos en un lenguaje (`subprocess.run(['gh','pr','merge'])`), un guion escrito con otra
   herramienta y lanzado después por su nombre, y **cualquier guion de entrega que los patrones no nombren**: la
@@ -129,8 +227,8 @@ manifiesto cerrado sobre la huella actual:
 
 ```
 rompelo revisar            # abre .rompelo/evidence/<tarea>/revision.json: cada fichero cambiado (nuevo/modificado/borrado,
-                           # +/-, obligaciones de obliga), cómo ver su diff, las reglas (ocr delegate rule si `ocr` está
-                           # en PATH, sin LLM; si no, las reglas de la casa) y el criterio
+                           # +/-, obligaciones de obliga), cómo ver su diff, dónde están las reglas de la casa (los
+                           # CLAUDE.md / AGENTS.md por encima de lo cambiado) y el criterio
 <revisar cada fichero>     # estado: revisado | saltado + motivo; hallazgos: [{id, path, linea, categoria, severidad, texto}]
 rompelo revisar --cerrar   # cobertura completa, misma huella, categorías y severidades válidas; los hallazgos pasan al
                            # contrato SIN disposición (bloquean hasta tenerla); escribe `segunda_pasada` con la huella
@@ -138,7 +236,7 @@ rompelo revisar --cerrar   # cobertura completa, misma huella, categorías y sev
 
 Un cambio posterior caduca la revisión (misma regla que los checks). Volver a abrir el manifiesto sobre la
 misma huella conserva lo ya rellenado. Coste: 0 $ de API; lo revisa el mismo agente, así que sigue siendo
-una segunda pasada, no un par de ojos independiente (para eso está `ocr.review`).
+una segunda pasada, no un par de ojos independiente (para eso está `rompelo revisar --independiente`, §6).
 
 ## 5. Categorías protegidas de hallazgo
 
@@ -147,13 +245,66 @@ Un hallazgo con `categoria` en {security, bug, concurrency, memory, compat, data
 de open-code-review: descartar un acierto en esas categorías cuesta más que conservar un fallo, y la
 confianza propia es ahí menos fiable.
 
-## 6. ocr: esfuerzo y presupuesto
+## 6. El revisor independiente (23-12-2026; sustituye a `ocr.review`)
 
-`checks/ocr-review.py` pasa `--effort` (OCR_EFFORT=auto|low|medium|high; auto = low hasta OCR_LINEAS_LOW=150
-líneas, medium por encima) y `--max-tokens-budget` (OCR_PRESUPUESTO_TOKENS=600000; 0 = sin tope). Si ocr agota
-el presupuesto deja ficheros en `warnings` y el envoltorio lo lee como 2 (no pudo mirarlo todo), nunca 0.
-Sigue `OCR_MAX_LINEAS` (1500) como tope previo. Medido: una corrida de `verify --ci` con ocr en el contrato
-costó 1,3 M tokens (≈ 1,8 $) el 16-09-2026.
+```
+rompelo revisar                              # abre el manifiesto
+rompelo revisar --independiente [--modelo M] # un revisor que no escribió el cambio apunta sus hallazgos como RI-n
+<revisar cada fichero, como siempre>         # el revisor no marca ningún fichero: eso sigue siendo de quien entrega
+rompelo revisar --cerrar                     # los RI-n pasan al contrato con `origen: independiente`, sin disposición
+```
+
+Qué es: `claude -p` en contexto nuevo, con el modelo fijado (`sonnet`; nunca el de quien lo lanza), en modo
+restringido (`--restricted`: sin los ajustes del usuario ni los del repo revisado, y sin leer fuera del repo y de la
+carpeta del diff), sin servidores MCP, con tope de gasto y de tiempo. **Solo lee**: en la sesión existen Read, Grep y
+Glob y nada más (`--tools`); no tiene Bash, ni edición, ni red, ni otros agentes, y tiene negadas las rutas de
+secretos. El diff se le da en un fichero temporal fuera del repo (modo 600) que se borra al acabar, y lo que tiene
+negado leer tampoco le llega por ahí: un `.env` con seguimiento que cambie en la tarea va sin diff, y el encargo lo
+dice. Sin Bash a propósito: con `git diff` permitido, `--no-index` lee cualquier fichero del disco y `--output=`
+escribe donde quiera, y una regla `Read(...)` no mira lo que hace una orden.
+
+**Lo que se vio al cruzarlo con el CLI de verdad (23-12-2026, CLI 2.1.357).** La primera versión pasaba las tres
+herramientas en `--allowedTools` y cargaba los ajustes del proyecto. Su batería, que solo mira los argumentos, salía
+en verde; la sesión arrancaba con 20 herramientas (entre ellas las de lanzar otros agentes y tareas programadas),
+ejecutaba los ganchos del `.claude/settings.json` del repo revisado y leía un fichero de fuera del repo si un
+comentario del código lo nombraba. `--allowedTools` quita la pregunta, no las herramientas: las quita `--tools`. Lo
+apuntó el propio revisor al revisar este cambio, y se confirmó ejecutando. Desde entonces lo cruza
+`tests/cruce-revisor.sh`: lanza el revisor de verdad sobre un repo de juguete con dos ganchos y un fichero cebo
+fuera, y exige tres herramientas, ningún gancho, ninguna lectura de fuera y el fallo sembrado en el manifiesto. Su
+control repite el cruce con los argumentos de antes y tiene que ver el fallo; si no lo ve, sale 2. Necesita `claude`
+con sesión iniciada, así que no corre en el CI. Un CLI anterior a 2.1.248 no conoce `--restricted`: el revisor sale
+con error y cuenta como «no pudo mirar».
+
+Triestado: 0 = revisó (con o sin hallazgos); 2 = no pudo mirar (no hay `claude`, se agotó el plazo o el gasto, la
+respuesta no es el JSON pedido). Con 2 el manifiesto no cambia: no poder mirar no es «sin hallazgos». Repetirlo sobre
+la misma huella sustituye sus hallazgos anteriores y conserva los apuntados a mano. Una categoría que la casa no
+conoce entra como `other`; una severidad que no conoce, como `high` (no se cuela por debajo). El manifiesto se
+relee cuando el revisor vuelve (tarda minutos): lo que se haya marcado o apuntado mientras miraba se conserva, y si
+mientras tanto el manifiesto se cerró o pasó a ser de otro árbol no se toca: sale 2 y enseña lo que encontró.
+
+Para qué sirve y para qué no, medido el 23-12-2026:
+
+| Dónde | Defectos conocidos que nombra | Hallazgos en cambios limpios | Coste y tiempo por cambio |
+|---|---|---|---|
+| Banco de 17 cambios con defectos sembrados (12 malos, 5 limpios) | 12 de 12 | 1 de 5 (un `low`, y cierto) | 0,10 $ · 11 s |
+| 4 gemelos: el mismo diff, y el defecto solo existe en lo desplegado | 2 de 2 | 2 de 2 (no puede ejecutar el cruce y lo avisa; la puerta, que lo exige, 0 de 2) | 0,10 $ · 15 s |
+| Tres cambios reales que pasaron la puerta y se arreglaron después (9, 8 y 40 ficheros), dos corridas | **0 de 4** las dos veces | 6 hallazgos distintos, 4 confirmados en el código o por ejecución | 0,51 a 0,88 $ · 54 a 122 s |
+
+Las dos primeras filas son `rompelo revisar --independiente` tal cual (21 corridas, 0 errores); la tercera, el mismo
+encargo de solo lectura lanzado a mano sobre el árbol de cada cambio.
+
+Lectura: en un repo de juguete ve casi todo; en cambios de verdad no vio ninguno de los defectos que acabaron
+escapándose, y encontró otros que eran ciertos. Coincide con lo publicado en 2026 sobre revisión de PR reales con LLM
+(recall del 15 al 33 %). Y cuando el defecto está en la junta con lo desplegado, quien solo lee no distingue el
+cambio bueno del malo: lo que decide es ejecutar el cruce. Por eso es **opcional y complementario**: da hallazgos
+que hay que comprobar, no un veredicto, y nunca sustituye a un check, a una prueba vista fallar ni al cruce real.
+
+Lo que se retiró con él: el check `ocr.review` y su envoltorio (`checks/ocr-review.py`), que dependían del binario de
+un tercero y de una clave de API aparte; llevaba sin configuración desde el 13-11-2026 y ningún contrato lo pedía.
+El manifiesto tampoco llama ya a `ocr delegate rule`: sin reglas propias instaladas devolvía la misma lista genérica
+para cualquier repo. Batería: `tests/revisar-independiente-test.sh` (57 casos con un revisor doble, sin LLM), vista
+en rojo regla a regla por `tests/revisar-independiente-mutaciones.py` (37 mutaciones; el número lo imprime el guion,
+no se lleva a mano).
 
 ## 6b. Lo que se escribe por subcomando (29-10-2026)
 
@@ -230,8 +381,13 @@ allowlist las rutas que ya no existen (worktrees borrados).
 | `tests/rompelo-observe-test.sh` | 113 | el observador nunca sube a nivel 2 → 4 fallos exactos (nivel, segunda pasada, perfil junta, perfil exterior) |
 | `tests/instrumento-test.sh` | 26 distinciones | `es_bloqueo` de `lib.sh` acepta cualquier JSON → 2 fallos exactos |
 | `tests/portabilidad-test.sh` | 19 | el estado del repo se nombra por carpeta y no por ruta → 3 fallos exactos |
-| `tests/ocr-review-test.sh` | 22 (+5 de effort/presupuesto) | tope anulado |
+| `tests/revisar-independiente-test.sh` | 57 (revisor doble, sin LLM) | las 37 mutaciones de la fila siguiente: cada regla, vista por algún caso |
+| `tests/revisar-independiente-mutaciones.py` | 37 mutaciones, una por regla del revisor | sin mutar tiene que salir en verde y una mutación que no cambia nada no se ve (si no, sale 2); con el texto de una regla cambiado → SIN APLICAR; si el fuente mutado no compila o la batería no llega a su resumen → NO EVALUADA |
+| `tests/puerta-citas-test.py` | 352 órdenes, 697 casos (gancho real, dos configuraciones) | las 105 mutaciones de la fila siguiente: cada regla, vista por algún caso |
+| `tests/puerta-citas-mutaciones.py` | 105 mutaciones, una por regla de la puerta | sin el único caso que ve una regla → NO VISTA; con el texto de una regla cambiado → SIN APLICAR; con un fuente mutado que no carga → NO CARGA; con un caso que ya falla sin mutar → sale 2 |
+| `tests/salida-roja-test.sh` | 9 | el fichero se crea con modo 644 → 1 fallo exacto (modo); la salida no se guarda → 4 fallos |
 | `tests/cruce-hooks-entrega.sh` | cruce adaptador → binario con payloads reales; visto ROTO contra el binario anterior | |
+| `tests/cruce-revisor.sh` | cruce rompelo → CLI `claude` de verdad (modelo pequeño); no corre en el CI | su control, con los argumentos de antes del arreglo: 20 herramientas, los dos ganchos del repo y una lectura de fuera, vistos |
 
 Las baterías anteriores fijan `{"defecto":"turno"}` y `{"segunda_pasada":"texto"}` en su `ROMPELO_HOME`
 desechable: prueban el Stop por turno y el campo de texto; lo nuevo tiene batería propia.
