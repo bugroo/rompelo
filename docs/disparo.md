@@ -376,11 +376,11 @@ allowlist las rutas que ya no existen (worktrees borrados).
 |---|---|---|
 | `tests/rompelo-disparo-test.sh` | 67 | Stop en `entrega` ignora el cierre declarado → 6 fallos exactos (3 bloqueos que no llegan, 3 marcas que no se retiran) |
 | `tests/rompelo-obliga-test.sh` | 38 | toda regla aplica sin ruta que case → 3 fallos exactos |
-| `tests/rompelo-revisar-test.sh` | 32 | la revisión vale aunque sea de otro árbol → fallos exactos |
-| `tests/rompelo-stop-test.sh` | 242 (+3 de categorías protegidas, +17 de la base movible) | scope anulado → 2 fallos exactos (el fichero fuera de scope y el commit ajeno tras la base) |
-| `tests/rompelo-observe-test.sh` | 113 | el observador nunca sube a nivel 2 → 4 fallos exactos (nivel, segunda pasada, perfil junta, perfil exterior) |
+| `tests/rompelo-revisar-test.sh` | 42 | la revisión vale aunque sea de otro árbol → fallos exactos |
+| `tests/rompelo-stop-test.sh` | 285 | scope anulado → 2 fallos exactos (el fichero fuera de scope y el commit ajeno tras la base) |
+| `tests/rompelo-observe-test.sh` | 136 | el observador nunca sube a nivel 2 → 4 fallos exactos (nivel, segunda pasada, perfil junta, perfil exterior) |
 | `tests/instrumento-test.sh` | 26 distinciones | `es_bloqueo` de `lib.sh` acepta cualquier JSON → 2 fallos exactos |
-| `tests/portabilidad-test.sh` | 19 | el estado del repo se nombra por carpeta y no por ruta → 3 fallos exactos |
+| `tests/portabilidad-test.sh` | 29 | el estado del repo se nombra por carpeta y no por ruta → 3 fallos exactos |
 | `tests/revisar-independiente-test.sh` | 57 (revisor doble, sin LLM) | las 37 mutaciones de la fila siguiente: cada regla, vista por algún caso |
 | `tests/revisar-independiente-mutaciones.py` | 37 mutaciones, una por regla del revisor | sin mutar tiene que salir en verde y una mutación que no cambia nada no se ve (si no, sale 2); con el texto de una regla cambiado → SIN APLICAR; si el fuente mutado no compila o la batería no llega a su resumen → NO EVALUADA |
 | `tests/puerta-citas-test.py` | 352 órdenes, 697 casos (gancho real, dos configuraciones) | las 105 mutaciones de la fila siguiente: cada regla, vista por algún caso |

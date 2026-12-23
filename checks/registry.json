@@ -6,6 +6,7 @@
    "tests/rompelo-stop-test.sh"
   ],
   "cwd": "rompelo",
+  "timeout": 2700,
   "descripcion": "batería del gate, vista en rojo y en verde",
   "min_lineas": 10,
   "triestado": true,
@@ -70,6 +71,7 @@
    "tests/rompelo-observe-test.sh"
   ],
   "cwd": "rompelo",
+  "timeout": 2700,
   "min_lineas": 10,
   "descripcion": "batería de la capa de observación; vista en rojo (mutante: el observador nunca sube a nivel 2)",
   "control_positivo": {
@@ -268,6 +270,7 @@
    "tests/puerta-citas-test.py"
   ],
   "cwd": "rompelo",
+  "timeout": 2700,
   "min_lineas": 1,
   "triestado": true,
   "descripcion": "la puerta ante texto citado y entregas con algo delante: cada orden de tests/puerta-citas-casos.json por el gancho real, con las dos configuraciones (23-12-2026; cifras en docs/disparo.md)",
@@ -286,6 +289,14 @@
   "cwd": "rompelo",
   "min_lineas": 1,
   "triestado": true,
+  "control_positivo": {
+   "argv": [
+    "python3",
+    "tests/control-positivo.py",
+    "mutaciones-puerta"
+   ],
+   "cwd": "rompelo"
+  },
   "descripcion": "cada regla de la puerta ante texto citado, vista fallar: una mutación por regla de bin/rompelo, y la batería de casos tiene que verla; un trozo que ya no está en el fuente también falla (23-12-2026)",
   "no_afecta": [
    "docs/**",
@@ -335,6 +346,14 @@
   "min_lineas": 1,
   "triestado": true,
   "timeout": 3600,
+  "control_positivo": {
+   "argv": [
+    "python3",
+    "tests/control-positivo.py",
+    "mutaciones-revisor"
+   ],
+   "cwd": "rompelo"
+  },
   "descripcion": "cada regla del revisor independiente, vista fallar: una mutación por regla de bin/rompelo, y la batería con el revisor doble tiene que verla; un trozo que ya no está en el fuente también falla (23-12-2026)",
   "no_afecta": [
    "docs/**",

@@ -1369,7 +1369,25 @@ def base_de_inicio(root, args):
     return h, ""
 
 
+INIT_CON_VALOR = ("--id", "--desc", "--scope", "--check", "--disparo")
+INIT_SIN_VALOR = ("--junta", "--prueba", "--force", "--sin-detectar", "--base-head")
+
+
 def cmd_init(root, args):
+    # Un argumento que init no conoce es error, como en `check`: `init --base REF` se descartaba en silencio y el
+    # contrato salía con la base por defecto, no con la pedida (23-12-2026). Se mira antes de escribir nada.
+    sobrantes, i = [], 0
+    while i < len(args):
+        if args[i] in INIT_CON_VALOR:
+            i += 2  # su valor es un valor aunque empiece por `--`
+            continue
+        if args[i] not in INIT_SIN_VALOR:
+            sobrantes.append(args[i])
+        i += 1
+    if sobrantes:
+        sys.exit(f"rompelo init: argumento(s) no reconocido(s): {' '.join(sobrantes)}\n"
+                 "La base se elige con --base-head o, con el contrato ya abierto, con `rompelo base --mover REF --motivo TXT`.\n"
+                 + USO["init"])
     d, f = rutas(root)
     if os.path.exists(f) and "--force" not in args:
         sys.exit(f"ya existe {f} (usa --force para sobrescribir)")

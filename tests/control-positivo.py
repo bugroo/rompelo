@@ -15,7 +15,9 @@ RAIZ = Path(__file__).resolve().parent.parent
 
 
 def correr(argv, **kw):
-    return subprocess.run(argv, capture_output=True, text=True, timeout=900, **kw)  # la batería del gate ya pasa de 300 s (29-10-2026)
+    # El plazo es el de los checks largos en el registro: con la máquina cargada la batería del gate pasó de 900 s y
+    # la del observador tardó 627 s contra su mutante (23-12-2026). Un plazo agotado es «no pudo mirar», no un hallazgo.
+    return subprocess.run(argv, capture_output=True, text=True, timeout=2700, **kw)
 
 
 def variable_pegada(tmp):
@@ -303,10 +305,51 @@ def portabilidad(tmp):
     return 2
 
 
+def _mutacion_rota(guion, viejo, nuevo, marca):
+    """Un guion de mutaciones (tests/<guion>) ante una mutación que deja bin/rompelo sin compilar: ningún caso la ha
+    visto, así que no puede contarla como vista (23-12-2026: las dos la contaban). Se carga el guion en memoria con el
+    reemplazo de su mutación 0 estropeado (sin los dos puntos) y se corre solo con ese índice; no se escribe nada en
+    el repo. 1 = la da por no evaluada y sale con 1 · 0 = la da por buena · 2 = no se pudo mirar."""
+    ruta = RAIZ / "tests" / guion
+    src = ruta.read_text(encoding="utf-8")
+    if src.count(viejo) != 1:
+        print("no pude estropear exactamente una mutación del guion; no cuenta como hallazgo")
+        return 2
+    roto = src.replace(viejo, nuevo, 1)
+    assert roto != src and roto.count(nuevo) >= 1
+    lanzador = ("import sys; ruta = sys.argv[1]; src = sys.stdin.read(); sys.argv = [ruta, '0']; "
+                "exec(compile(src, ruta, 'exec'), {'__name__': '__main__', '__file__': ruta})")
+    # El de revisar corre antes su batería dos veces (sin mutar y con la mutación neutra): 244 s con la máquina cargada.
+    r = correr([sys.executable, "-c", lanzador, str(ruta)], input=roto, cwd=str(RAIZ))
+    lineas = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith("0 ")]
+    if len(lineas) != 1:
+        print("el guion no llegó a juzgar la mutación estropeada; instrumento no verificado")
+        return 2
+    if r.returncode == 1 and marca in lineas[0]:
+        print(f"1 mutación estropeada (el fuente mutado no compila); el guion dice «{marca}» y sale con 1")
+        return 1
+    if r.returncode == 0:
+        print("1 mutación estropeada (el fuente mutado no compila); el guion la dio por buena")
+        return 0
+    print("el guion falló por algo que no es la mutación estropeada; no cuenta como control detectado")
+    return 2
+
+
+def mutaciones_puerta(tmp):
+    return _mutacion_rota("puerta-citas-mutaciones.py", "'        if any(_escribe(p) for p in tramos):'),",
+                          "'        if any(_escribe(p) for p in tramos)'),", "NO CARGA")
+
+
+def mutaciones_revisor(tmp):
+    return _mutacion_rota("revisar-independiente-mutaciones.py", "'if False:'),\n (\"sin manifiesto se lanza igual\"",
+                          "'if False'),\n (\"sin manifiesto se lanza igual\"", "NO EVALUADA")
+
+
 def main():
-    modos = {"sin-var-pegada": variable_pegada, "gate": gate, "disparo": disparo, "obliga": obliga, "revisar": revisar, "observe": observe, "instrumento": instrumento, "portabilidad": portabilidad}
+    modos = {"sin-var-pegada": variable_pegada, "gate": gate, "disparo": disparo, "obliga": obliga, "revisar": revisar, "observe": observe, "instrumento": instrumento, "portabilidad": portabilidad,
+             "mutaciones-puerta": mutaciones_puerta, "mutaciones-revisor": mutaciones_revisor}
     if len(sys.argv) != 2 or sys.argv[1] not in modos:
-        print("uso: control-positivo.py sin-var-pegada|gate|disparo|obliga|revisar|observe|instrumento|portabilidad", file=sys.stderr)
+        print("uso: control-positivo.py " + "|".join(modos), file=sys.stderr)
         return 2
     try:
         with tempfile.TemporaryDirectory(prefix="rompelo-positivo-") as d:

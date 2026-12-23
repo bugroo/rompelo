@@ -5,6 +5,21 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **23-12-2026 · lo que el CI en Linux vio y macOS no: dos escapes inválidos en un comentario.** Un docstring de
+  `bin/rompelo` llevaba `\<` y una barra invertida suelta. Python 3.9 calla (el aviso está oculto); desde 3.12 es un
+  `SyntaxWarning` que sale por stderr en cada arranque, y las baterías leen stderr junto a la respuesta del gancho: en
+  el CI la batería del gate dio 122 fallos y 136 invocaciones rotas sobre el mismo árbol que en macOS salía en verde.
+  Arreglado, y `tests/portabilidad-test.sh` compila cada fuente Python del repo con los avisos convertidos en error
+  (visto en rojo con Python 3.9 antes del arreglo; el compilador solo avisa del primer escape de cada cadena, así que
+  al arreglar uno apareció el siguiente). De paso: `tests/cruce-hooks-entrega.sh` sigue a `config/disparo.json` (desde
+  el 28-10 esperaba un deny para `git commit` y salía «junta ROTA», también contra `main`) y dice qué vio; los dos guiones
+  de mutaciones tienen control positivo (`control-positivo.py mutaciones-puerta|mutaciones-revisor`: una mutación que
+  deja el fuente sin compilar no cuenta como vista); y las tres baterías que pasan o rozan los 900 s con la máquina
+  cargada (`rompelo.tests`, `rompelo.observe-tests`, `rompelo.puerta-citas-tests`) llevan su plazo en el registro.
+  Y `rompelo init` rechaza un argumento que no conoce, como ya hacía `check`: `init --base REF` se descartaba en
+  silencio y el contrato salía con la base por defecto, no con la pedida. La base se elige con `--base-head` o,
+  después, con `rompelo base --mover`.
+
 - **23-12-2026 · `rompelo revisar --independiente`: un par de ojos que no escribió el cambio; fuera `ocr.review`.** Un
   revisor en contexto nuevo (`claude -p`, modelo fijado, modo restringido, solo existen Read/Grep/Glob, sin Bash ni
   red, diff en un fichero temporal fuera del repo) apunta sus hallazgos en el manifiesto como `RI-n`; al cerrar pasan
