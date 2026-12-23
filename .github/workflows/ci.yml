@@ -24,6 +24,10 @@ jobs:
         run: bash "$HOME/rompelo/tests/instrumento-test.sh"
       - name: Portability (HOME with spaces, same folder name twice, alternate ROMPELO_HOME, doctor)
         run: bash "$HOME/rompelo/tests/portabilidad-test.sh"
+      - name: Gate vs quoted text and prefixed deliveries (181 cases through the real PreToolUse hook)
+        run: python3 "$HOME/rompelo/tests/puerta-citas-test.py"
+      - name: Red check keeps its output tail locally (mode 600, outside repo and evidence)
+        run: bash "$HOME/rompelo/tests/salida-roja-test.sh"
       - name: Tri-state check sees its own positive control
         # Con `bash -e` un comando que sale con 1 aborta el paso antes del test: se captura el código.
         run: |

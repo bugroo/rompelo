@@ -34,9 +34,35 @@ versionar, pisa clave a clave) y el campo `disparo` del contrato (`rompelo init 
 - El comando se juzga **por tramos** (partido por `&&`, `||`, `;`, `|`, salto de línea, paréntesis y comillas),
   no por el texto entero (17-09-2026). Así `git push --dry-run && git push` entrega (el `--dry-run` solo exime a su
   tramo) y `bash -c 'git commit …'` o `eval "git push"` también (hasta entonces pasaban: el patrón exigía un
-  separador de shell delante). El precio: si «git commit» solo aparece citado (un `grep`, un mensaje), la puerta
-  deniega y lo dice; fail-closed. Los patrones siguen siendo expresiones regulares (sin mayúsculas), ahora sobre
+  separador de shell delante). Los patrones siguen siendo expresiones regulares (sin mayúsculas), ahora sobre
   cada tramo; `git -C dir commit` casa igual.
+- **Texto citado (23-12-2026).** Hasta ese día, si la entrega solo aparecía citada (un `grep 'gh pr merge'`, un
+  `sed -n '1,40p' scripts/desplegar.sh`, un `cat <<'EOF'` que escribía un documento) la puerta denegaba igual. Medido
+  sobre 30 días de uso (853 transcripciones): 41 de 65 denegaciones (63 %) eran citas. Ahora la búsqueda se hace solo
+  en lo que puede llegar a ejecutarse: se saca la frase (hasta `;`, `&&`, `||`, `&` o salto de línea) cuya tubería
+  ENTERA son lectores que no ejecutan lo que reciben (`grep`, `cat`, `head`, `sed -n '…p'`, `git log|show|diff|grep`,
+  `gh pr view`, `rompelo afirmar|revisar`, un `python3 -` que no lanza procesos…), con los heredocs que la alimentan.
+  Todo lo demás se mira como antes, comillas incluidas. Límites, a propósito (ante la duda, se mira):
+  - una frase con `$(…)` que no sea solo lectura, comillas invertidas vivas o `<(…)` se mira entera; un heredoc sin
+    comillas en el delimitador (`<<EOF`) con una sustitución dentro, también (se expande, o sea, se ejecuta);
+  - lo que un lector ESCRIBE (`cat > x.sh <<'EOF'`, `echo … > x`, `tee`) se mira si en el mismo comando hay cualquier
+    programa que no sea lector ni `cp|mv|rm|ln|curl|gh` (podría ejecutar el fichero): `cat > notas.md <<'EOF' …` seguido
+    de `git commit` se sigue denegando si el texto nombra una entrega. Escribir el documento con la herramienta de
+    edición, o en un comando aparte, lo evita;
+  - un programa con ruta que no es del sistema (`./grep`) no es un lector.
+  Reproducido sobre las 126.766 órdenes distintas de esas transcripciones: 121 de las 395 que la puerta juzgaba dejan
+  de juzgarse, todas citas; **0 entregas de verdad dejan de verse** (`tests/puerta-citas-test.py`, 181 casos por el
+  gancho real; el arnés de la reproducción no vive en este repo).
+- **Lo que va delante de la orden (23-12-2026).** Los patrones exigen la orden al principio del tramo, así que
+  `for n in 1 2; do gh pr merge $n; done`, `CI=1 gh pr merge 5`, `time bash scripts/deploy.sh` o
+  `/opt/homebrew/bin/gh pr merge 5` PASABAN sin mirar. Ahora cada tramo se prueba también sin lo que puede llevar
+  delante: palabra de shell (`do`, `then`, `else`, `if`, `while`, `!`, `{`), `time|command|exec|nohup|rtk`, variables
+  (`VAR=x`), `env`, `sudo`, `nice|timeout|xargs` con sus opciones, y la ruta del programa. En los 30 días medidos
+  ninguna entrega con los patrones vigentes pasó por ahí (con los de antes del 28-10, 70 commits y pushes sí).
+- Sigue sin verse, y no se arregla con expresiones regulares: una entrega con la orden calculada (`$(which gh) pr
+  merge`), una lista de argumentos en un lenguaje (`subprocess.run(['gh','pr','merge'])`), un guion escrito con otra
+  herramienta y lanzado después por su nombre, y **cualquier guion de entrega que los patrones no nombren**: la
+  puerta solo conoce lo que `entrega` lista (ver `por_repo` en `config/disparo.json`).
 - Un comando compuesto (`pnpm test && git add -A && git commit`) se deniega **entero**: la puerta no deja pasar
   la mitad, y el motivo dice qué tramo entrega y que la preparación vaya en un comando aparte.
 - Hooks: `adapters/claude/settings-fragment.json` (PreToolUse con matcher `Bash`, UserPromptSubmit, Stop,

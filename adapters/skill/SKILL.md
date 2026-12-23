@@ -45,8 +45,10 @@ desplegar. Antes de desplegar:
    línea `Siguiente:`. Y cuando el usuario pide desplegar o publicar («despliega», «a producción», «ship it»…) la
    puerta juzga al acabar ese turno, y te adelanta lo que falta al empezar. No intentes rodear el deny (otro comando,
    `--no-verify`, editar la evidencia): cumple lo que pide y vuelve a lanzar el comando. El comando que publica va
-   **solo**: un `pnpm test && gh pr merge` se deniega entero, y un `grep 'gh pr merge'` también (la puerta juzga por
-   tramos y no distingue el texto citado); pon la preparación y las búsquedas en comandos aparte. Si el contrato ya
+   **solo**: un `pnpm test && gh pr merge` se deniega entero. Leer o buscar el texto de una entrega ya no se deniega
+   (`grep 'gh pr merge'`, `sed -n '1,40p' scripts/desplegar.sh`, un `cat <<'EOF'` que solo imprime: desde el
+   23-12-2026 la puerta mira solo lo que puede ejecutarse); sí se deniega si ese texto se ESCRIBE a un fichero en un
+   comando que además lanza algo (escribe el documento con la herramienta de edición). Si el contrato ya
    está cerrado y has cambiado algo después, la puerta no lo juzga por turnos: abre un contrato nuevo para ese cambio
    (`rompelo init --force`). El observador (`PostToolUse`) mira solo (y solo cuenta lo que ESCRIBE: leer un fichero
    no es editarlo); a nivel 2 exigirá una segunda pasada con manifiesto (punto 5) y, según el perfil, cruce o

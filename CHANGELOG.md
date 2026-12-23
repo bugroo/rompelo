@@ -5,6 +5,23 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **23-12-2026 · la puerta ya no confunde citar una entrega con hacerla, y ve las que llevan algo delante.** Medido
+  sobre 30 días de uso real: 41 de 65 denegaciones (63 %) eran texto citado (`grep 'gh pr merge'`, `sed -n` sobre el guion
+  de despliegue, un `cat <<'EOF'` que escribía un documento). Ahora la búsqueda se hace solo en lo que puede ejecutarse
+  (`partes_ejecutables`): fuera quedan las frases cuya tubería entera son lectores, con sus heredocs; todo lo demás se
+  mira como antes (comillas, `bash -c`, `ssh`, sustituciones, heredocs que se expanden, y lo que un lector escribe si
+  en el mismo comando hay algo que pueda ejecutarlo). En sentido contrario, se cierra un hueco: `for … do gh pr merge`,
+  `CI=1 gh pr merge`, `time|env|command|nohup|xargs|rtk …` y `/ruta/al/gh pr merge` pasaban sin mirar porque los patrones
+  exigen la orden al principio del tramo. `git merge-base|merge-tree` ya no cuentan como `merge` en los patrones por
+  defecto. Reproducido contra 126.766 órdenes reales: 121 de 395 juzgadas dejan de juzgarse (todas citas), 0 entregas
+  dejan de verse. Batería `tests/puerta-citas-test.py` (93 órdenes, 181 casos con las dos configuraciones, por el
+  gancho real), vista en rojo con 8 mutaciones. Detalle y límites: `docs/disparo.md`.
+
+- **23-12-2026 · un check rojo deja su salida a mano.** La evidencia nunca lleva la salida (puede traer un secreto) y
+  `check` tampoco la imprime; hasta hoy un rojo obligaba a repetir el comando a mano para saber qué falló. Ahora la
+  cola (400 líneas) queda en `state/salidas/<repo>/<id>.log`, modo 600, fuera del repo y de la evidencia, y `check` dice
+  dónde. Batería `tests/salida-roja-test.sh`, 9 casos, vista en rojo con 2 mutaciones.
+
 - **16-11-2026 · cada repo dice dónde están sus pruebas.** `.rompelo/pruebas.json` (`{"pruebas_glob": [...]}`,
   versionado) se suma a las rutas de prueba de siempre; antes había que escribir `pruebas_glob` a mano en cada contrato
   de claveon-admin, cuyas pruebas de pantalla son `scripts/qa/ui/*-e2e.mjs`. Sin fichero, exactamente lo de antes;

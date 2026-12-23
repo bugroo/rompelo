@@ -18,7 +18,7 @@ Decide código normal. El modelo pide; esto concede. Fail-closed: un repo alista
 contrato ilegible bloquea. Repos fuera de la allowlist: silencio, y no se ejecuta nada.
 Tope de 3 bloqueos por sesión y tarea.
 """
-import collections, contextlib, datetime, fcntl, fnmatch, hashlib, json, os, re, signal, stat, sys, threading, time
+import collections, contextlib, datetime, fcntl, fnmatch, hashlib, json, os, re, shlex, signal, stat, sys, threading, time
 # `subprocess` se importa donde se usa (`_sp()`): el observador corre tras CADA herramienta y ya no lanza ningún
 # proceso, e importarlo de más costaba ~2,5 ms por invocación (medido el 11-09-2026, python 3.9; `tempfile`, que
 # ya no se usa, otros 3,5 ms).
@@ -1098,6 +1098,28 @@ def ejecutar(argv, cwd, timeout=TIMEOUT_DEFECTO):
 
 
 _EJECUTADOS = {}  # (argv, cwd) → (id que lo ejecutó, evidencia): dentro de una invocación, un mismo comando corre una vez
+_SALIDAS = {}     # id → salida del comando en esta invocación (solo memoria: la evidencia nunca la lleva)
+
+
+def guardar_salida_roja(root, cid):
+    """La cola de la salida de un check que acaba de salir rojo, en un fichero LOCAL (state/salidas, modo 600, fuera del
+    repo y de la evidencia): un rojo sin salida obliga a repetir el check a mano para saber qué falló (23-12-2026: una
+    suite de 10 min en rojo por un `dist/` viejo costó otros 20 en averiguarlo). No se imprime: la salida de una orden
+    puede llevar un secreto y lo impreso llega al chat; quien la necesite la lee, y decide cómo. Devuelve la ruta o None."""
+    salida = _SALIDAS.get(cid)
+    if not salida:
+        return None
+    try:
+        d = os.path.join(ESTADO, "salidas", hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16])
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        f = os.path.join(d, re.sub(r"[^A-Za-z0-9._-]", "_", cid) + ".log")
+        cola = "\n".join(salida.splitlines()[-400:])[-65536:]
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
+            fh.write(cola + "\n")
+        return f
+    except OSError:
+        return None
 
 
 def ejecutar_check(cid, root):
@@ -1121,7 +1143,7 @@ def ejecutar_check(cid, root):
             e = {k: v for k, v in e0.items() if k not in ("id", "definicion", "control_positivo", "instrumento", "huella", "compartida_con")}
             e["compartida_con"] = de
         else:
-            e, _salida = ejecutar(argv, cwd, timeout=plazo)
+            e, _SALIDAS[cid] = ejecutar(argv, cwd, timeout=plazo)
             _EJECUTADOS[clave] = (cid, dict(e))
         if cp is not None:
             e["instrumento"] = "operativo"
@@ -1467,6 +1489,9 @@ def cmd_check(root, args):
         if motivo:
             fallos += 1
             print("    " + motivo)
+            f_salida = guardar_salida_roja(root, e.get("compartida_con") or cid)
+            if f_salida:
+                print(f"    la cola de su salida queda en {f_salida} (local, fuera del repo; puede llevar datos: léela con filtro, p. ej. `grep -nE 'FAIL|Error|✗' …`)")
         if e.get("compartida_con"):
             print(f"    = mismo comando que `{e['compartida_con']}` (argv y cwd iguales): no se repite, la evidencia se comparte")
         print("    → " + resumen_check(reg, e))
@@ -3092,7 +3117,7 @@ DISPARO_CONF = os.path.join(ROMPELO_HOME, "config", "disparo.json")
 DISPARO_LOCAL = os.path.join(ROMPELO_HOME, "config", "disparo.local.json")  # sin versionar: por_repo de esta máquina
 DISPAROS = ("entrega", "turno")
 ENTREGA_DEFECTO = [
-    r"(^|[;&|(]\s*)git\s+(-C\s+\S+\s+)?(commit|push|merge)\b", r"(^|[;&|(]\s*)gh\s+pr\s+(create|merge)\b",
+    r"(^|[;&|(]\s*)git\s+(-C\s+\S+\s+)?(commit|push|merge)(?![\w-])", r"(^|[;&|(]\s*)gh\s+pr\s+(create|merge)\b",
     r"\bwrangler\s+(deploy|publish|pages\s+deploy|versions\s+upload)\b", r"scripts?/desplegar", r"(^|[;&|(]\s*)(bash|sh)\s+\S*deploy",
     r"\b(pnpm|npm|yarn)\s+(run\s+)?(deploy|publish|release)\b", r"\bcargo\s+publish\b", r"docker\s+compose\s+up\b",
     r"\bsystemctl\s+(restart|reload)\b", r"\bkubectl\s+apply\b", r"\bterraform\s+apply\b", r"\bfly\s+deploy\b",
@@ -3154,18 +3179,353 @@ def tramos_de(cmd):
     """Un comando de shell partido en tramos: por `&&`, `||`, `;`, `|`, salto de línea, paréntesis y COMILLAS.
     Las comillas parten a propósito: `bash -c 'git commit …'`, `eval "git push"` o `xargs sh -c "…"` llevan el
     comando que entrega dentro de una cadena, y hasta el 17-09-2026 pasaban sin mirar (el patrón exigía un
-    separador de shell delante). El precio es un falso positivo cuando el texto solo se cita (un grep de
-    «git commit», un mensaje de commit que lo nombra): la puerta deniega y lo dice; fail-closed."""
+    separador de shell delante). Desde el 23-12-2026 solo se le da lo que puede llegar a ejecutarse
+    (`partes_ejecutables`): un lector que cita la entrega (un grep de «gh pr merge») ya no llega aquí."""
     return [x.strip() for x in SEPARADORES_TRAMO.split(cmd or "") if x and x.strip()]
 
 
-def tramo_que_entrega(cmd, conf):
-    """El primer tramo del comando que entrega (merge, push a main, deploy… según config), o None. Se juzga tramo a
-    tramo: un `--dry-run` solo exime al tramo que lo lleva (`git push --dry-run && git push` entrega)."""
-    for tramo in tramos_de(cmd):
+# ── qué parte de un comando puede llegar a ejecutarse (23-12-2026) ───────────────────────────────────────────────────
+# Medido sobre 30 días de uso real (853 transcripciones, 22-11 → 23-12-2026): 41 de las 65 denegaciones de la puerta
+# (63 %) fueron texto CITADO, no entregas: `grep -n 'gh pr merge' docs/`, `sed -n '1,40p' scripts/desplegar.sh`, un
+# `cat <<EOF` que escribía un documento. Cada una costó un turno y enseñó a leer el deny como ruido. Aquí se saca de la
+# búsqueda SOLO lo que se puede demostrar que es dato: una frase de shell (hasta `;`, `&&`, `||`, `&` o salto de línea)
+# cuya tubería ENTERA son lectores que no ejecutan lo que reciben, con los heredocs que la alimentan. Todo lo demás se
+# sigue mirando como antes, comillas incluidas (`bash -c '…'`, `eval`, `ssh host '…'`, `xargs sh -c`): ante la duda, se
+# mira (fail-closed). Y si en el mismo comando hay algo que ejecuta ficheros, lo que un lector ESCRIBE también se mira
+# (`cat > x.sh <<EOF … EOF; bash x.sh`). Lo que la puerta no ve, ni antes ni ahora: un guion escrito con otra
+# herramienta y lanzado después por su nombre.
+INERTES = frozenset("grep egrep fgrep cat head tail wc ls stat file cut uniq tr nl diff cmp jq echo printf test [ "
+                    "true false : basename dirname realpath shasum sha256sum md5 md5sum column tee cd pwd "
+                    "mkdir touch date sleep mktemp which".split())
+# Ni lectores ni lanzadores: mueven, copian o hablan con un servicio, pero no ejecutan un fichero recién escrito.
+NO_EJECUTAN = frozenset("cp mv rm ln curl gh pbcopy".split())
+GIT_INERTES = frozenset("log show diff grep status blame ls-files cat-file rev-parse rev-list describe shortlog merge-base".split())
+# Solo lo que LEE. `gh pr create|comment|edit|ready` escriben en GitHub y un repo puede tenerlos como entrega (lo eran
+# hasta el 28-10-2026): no son lectores, aunque su cuerpo cite una entrega.
+GH_INERTES = {"pr": frozenset("view list checks diff status".split()), "run": frozenset("view list watch".split()),
+              "issue": frozenset("view list status".split()), "repo": frozenset(["view"]), "auth": frozenset(["status"])}
+GH_API_ESCRIBE = ("-X", "--method", "-f", "-F", "--field", "--raw-field", "--input")
+ROMPELO_INERTES = frozenset("revisar afirmar hallazgo status doctor base nivel init".split())
+RUTAS_DEL_SISTEMA = ("/usr/bin/", "/bin/", "/usr/local/bin/", "/opt/homebrew/bin/")
+# Con qué puede un intérprete lanzar otro proceso. Si su código no nombra nada de esto, lo que lleve escrito es texto.
+LANZA = {
+    "python": re.compile(r"subprocess|\bos\s*\.\s*(system|popen|exec\w*|spawn\w*|posix_spawn\w*|startfile)|\bpty\b|Popen|\beval\s*\(|"
+                         r"\bexec\s*\(|__import__|importlib|getattr|\bcommands\b|pexpect|plumbum|runpy|ctypes|\bsh\s*\.|compile\s*\("),
+    "node": re.compile(r"child_process|execSync|spawnSync|execFile|\bspawn\s*\(|\bexec\s*\(|\bDeno\b|\bBun\b|\beval\s*\(|Function\s*\(|"
+                       r"\brequire\s*\(\s*[^'\"\s]|\bimport\s*\(\s*[^'\"\s]|process\s*\.\s*binding|worker_threads|\bvm\b"),
+}
+SUSTITUCION = re.compile(r"\$\(|`|[<>]\(")
+SUST_SIMPLE = re.compile(r"\$\(([^()`$]*)\)")  # `$(orden)` sin nada anidado: lo único que se intenta entender
+ABRE_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+ESCRIBE_FICHERO = re.compile(r"(?<![0-9&<>])>>?(?![&>(])\s*(?!/dev/null\b)\S")
+_DIR_SED = r"(?:\d+|\$|/(?:[^/\\\n]|\\.)*/)"  # dirección de sed: línea, última, o /expresión/
+SOLO_IMPRIME_LINEAS = re.compile(rf"\s*(?:{_DIR_SED}(?:\s*,\s*\+?{_DIR_SED})?)?\s*[p=]\s*(?:;\s*(?:{_DIR_SED}(?:\s*,\s*\+?{_DIR_SED})?)?\s*[p=]\s*)*")
+# Lo que puede ir delante de una orden sin que deje de ejecutarse. Hasta el 23-12-2026 la puerta no veía
+# `for n in 1 2; do gh pr merge $n; done`, `CI=1 gh pr merge 5`, `time bash scripts/deploy.sh` ni `/opt/homebrew/bin/gh pr merge`:
+# los patrones exigen la orden al principio del tramo.
+PREFIJO = re.compile(r"""\s*(?:
+      (?:do|then|else|elif|if|while|until|!|\{|time|command|exec|builtin|nohup|rtk)\s+
+    | [A-Za-z_][A-Za-z0-9_]*=\S*\s+
+    | sudo(?:\s+-\S+)*\s+
+    | env(?:\s+(?:-\S+|[A-Za-z_][A-Za-z0-9_]*=\S*))*\s+
+    | (?:nice|timeout|xargs)(?:\s+(?:-\S+|\d+\w?|\{\}))*\s+
+    )""", re.X)
+RUTA_DEL_PROGRAMA = re.compile(r"\S*/(?=[A-Za-z0-9_.+-]+(?:\s|$))")
+
+
+def _frases(cmd):
+    """El comando partido en frases de shell (`;`, `&&`, `||`, `&` y salto de línea, fuera de comillas), cada una como
+    [texto, [(cuerpo de heredoc, literal)]]: literal = el delimitador va entre comillas (`<<'EOF'`) y el cuerpo no se
+    expande; sin comillas, un `$(…)` o unas comillas invertidas dentro del cuerpo SE EJECUTAN. Los comentarios (`# …`)
+    se quitan: no se ejecutan. None si no se puede leer con seguridad (comillas sin cerrar): quien llama mira entonces
+    el comando entero."""
+    frases, buf, pend = [], [], []
+    i, n, q = 0, len(cmd), None
+
+    def cierra():
+        frases.append(["".join(buf), []])
+        del buf[:]
+
+    while i < n:
+        ch = cmd[i]
+        if q:
+            if ch == "\\" and q == '"' and i + 1 < n:
+                buf.append(cmd[i:i + 2])
+                i += 2
+                continue
+            if ch == q:
+                q = None
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if ch in "'\"":
+            q = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "#" and (i == 0 or cmd[i - 1] in " \t\n;"):
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if ch == "<" and not cmd.startswith("<<<", i):
+            m = ABRE_HEREDOC.match(cmd, i)
+            if m:
+                pend.append((m.group(2), len(frases), bool(m.group(1))))  # el cuerpo es de la frase que se está escribiendo
+                buf.append(m.group(0))
+                i = m.end()
+                continue
+        if ch == "\n":
+            cierra()
+            i += 1
+            for delim, de, literal in pend:
+                fin = re.compile(r"^\t*" + re.escape(delim) + r"[ \t]*$", re.M).search(cmd, i)
+                frases[de][1].append((cmd[i:fin.start()] if fin else cmd[i:], literal))
+                i = fin.end() if fin else n
+            pend = []
+            continue
+        if ch == ";" or cmd.startswith("&&", i) or cmd.startswith("||", i):
+            cierra()
+            i += 1 if ch == ";" else 2
+            continue
+        if ch == "&" and not (i > 0 and cmd[i - 1] in "<>|") and not cmd.startswith("&>", i):
+            cierra()
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    if q:
+        return None
+    cierra()
+    return frases
+
+
+def _sin_comillas(texto):
+    """El texto con lo entrecomillado borrado, para buscar operadores de shell sin confundirlos con datos."""
+    out, q, i, n = [], None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if q:
+            if ch == "\\" and q == '"' and i + 1 < n:
+                i += 2
+                continue
+            if ch == q:
+                q = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in "'\"":
+            q = ch
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _invertidas_vivas(texto, heredoc=False):
+    """Lo que va entre comillas invertidas y SE EJECUTA: en una frase, las que no están dentro de comillas simples; en el
+    cuerpo de un heredoc que se expande, todas. Dentro de comillas simples son texto (el `código` de un mensaje)."""
+    out, q, i, n = [], None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if ch == "\\" and q != "'" and i + 1 < n:
+            i += 2
+            continue
+        if not heredoc and ch in "'\"" and q in (None, ch):
+            q = None if q else ch
+        elif ch == "`" and q != "'":
+            j = i + 1
+            while j < n and texto[j] != "`":
+                j += 2 if texto[j] == "\\" else 1
+            out.append(texto[i + 1:j])
+            i = j
+        i += 1
+    return out
+
+
+def _tuberia(texto):
+    """Los tramos de la tubería de una frase (partida por `|` fuera de comillas)."""
+    partes, buf, q, i, n = [], [], None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if q:
+            if ch == "\\" and q == '"' and i + 1 < n:
+                buf.append(texto[i:i + 2])
+                i += 2
+                continue
+            if ch == q:
+                q = None
+        elif ch == "\\" and i + 1 < n:
+            buf.append(texto[i:i + 2])
+            i += 2
+            continue
+        elif ch in "'\"":
+            q = ch
+        elif ch == "|":
+            partes.append("".join(buf))
+            buf = []
+            i += 2 if texto.startswith("|&", i) else 1
+            continue
+        buf.append(ch)
+        i += 1
+    partes.append("".join(buf))
+    return partes
+
+
+def _orden(parte):
+    """(programa, argumentos) de un tramo de tubería, sin las asignaciones de delante (`FOO=1 cmd`). ("", []) si solo
+    hay asignaciones; (None, []) si no se puede leer."""
+    try:
+        t = shlex.split(parte, posix=True)
+    except ValueError:
+        return None, []
+    while t and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", t[0]):
+        t = t[1:]
+    return (t[0], t[1:]) if t else ("", [])
+
+
+def _sin_sustituciones(texto):
+    """El texto con cada `$(lector)` cambiado por una palabra neutra, o None si alguna sustitución puede ejecutar algo
+    (anidada, con comillas invertidas, de proceso, o cuyo contenido no es solo lectura)."""
+    def lector(m):
+        fr = _frases(m.group(1))
+        return fr is not None and not ESCRIBE_FICHERO.search(_sin_comillas(m.group(1))) and \
+            all(all(_inerte(p, c) for p in _tuberia(t)) for t, c in fr if t.strip())
+    if not all(lector(m) for m in SUST_SIMPLE.finditer(texto)):
+        return None
+    limpio = SUST_SIMPLE.sub("_S_", texto)
+    return None if SUSTITUCION.search(limpio) else limpio
+
+
+def _inerte(parte, cuerpos):
+    """¿Este tramo es un lector que no ejecuta nada de lo que recibe? Solo los que se pueden demostrar; el resto, no."""
+    w, a = _orden(parte)
+    if not w:
+        return False  # ilegible, o solo asignaciones: lo asignado puede ejecutarse después (`X='…'; $X`)
+    if "/" in w:
+        if not w.startswith(RUTAS_DEL_SISTEMA):
+            return False  # ./grep o scripts/cat pueden ser cualquier cosa
+        w = os.path.basename(w)
+    if w in INERTES:
+        return True
+    if w == "rg":
+        return not any(x.startswith("--pre") for x in a)
+    if w == "sed":  # solo la forma que imprime líneas: `sed -n '10,40p' fichero`
+        opciones = [x for x in a if x.startswith("-")]
+        guion = next((x for x in a if not x.startswith("-")), "")
+        return bool(opciones) and all(re.fullmatch(r"-[nEr]+", x) for x in opciones) and any("n" in x for x in opciones) \
+            and bool(guion) and bool(SOLO_IMPRIME_LINEAS.fullmatch(guion))
+    if w == "git":
+        while len(a) > 1 and a[0] in ("-C", "--git-dir", "--work-tree"):
+            a = a[2:]
+        while a and a[0] in ("--no-pager", "-P"):
+            a = a[1:]
+        return bool(a) and a[0] in GIT_INERTES
+    if w == "gh":
+        if a and a[0] == "api":  # sin método ni campos es un GET
+            return not any(x in GH_API_ESCRIBE or x.startswith(("--method=", "--field=", "--raw-field=", "--input=")) for x in a)
+        if a and a[0] in GH_INERTES:
+            return len(a) > 1 and a[1] in GH_INERTES[a[0]]
+        return False
+    if w == "rompelo":
+        return bool(a) and a[0] in ROMPELO_INERTES
+    if w in ("python", "python3", "node"):
+        codigo = None
+        for k, x in enumerate(a):
+            if x in ("-c", "-e", "--eval", "-p", "--print"):
+                codigo = a[k + 1] if k + 1 < len(a) else ""
+                break
+            if x == "-":
+                codigo = ""
+                break
+            if not x.startswith("-"):
+                return False  # un guion en fichero hace lo que quiera con sus argumentos
+        if codigo is None and not cuerpos:
+            return False  # lee el código de una tubería, o es interactivo
+        codigo = (codigo or "") + "\n" + "\n".join(c for c, _literal in cuerpos)
+        return not LANZA["node" if w == "node" else "python"].search(codigo)
+    return False
+
+
+def partes_ejecutables(cmd):
+    """Los trozos del comando donde hay que buscar una entrega: todo, menos las frases que son solo lectura de datos
+    (ver arriba). Si el comando no se deja leer, el comando entero."""
+    cmd = cmd or ""
+    frases = _frases(cmd)
+    if frases is None:
+        return [cmd]
+    vistas, hay_ejecutor = [], False
+    for texto, cuerpos in frases:
+        if not texto.strip() and not cuerpos:
+            continue
+        inerte = escribe = False
+        limpio = _sin_sustituciones(texto)
+        if limpio is not None and any(SUSTITUCION.search(c) for c, literal in cuerpos if not literal):
+            limpio = None  # `cat <<EOF` con un `$(…)` dentro: el cuerpo se expande, o sea, se ejecuta
+        if limpio is None:
+            hay_ejecutor = True  # una sustitución que no se entiende puede lanzar cualquier cosa
+        else:
+            partes = _tuberia(limpio)
+            if all(_inerte(p, cuerpos) for p in partes):
+                inerte = True
+                escribe = bool(ESCRIBE_FICHERO.search(_sin_comillas(limpio))) or any(_orden(p)[0] == "tee" for p in partes)
+            else:
+                for p in partes:  # ¿algo aquí puede ejecutar un fichero? Todo programa que no se conoce, sí (fail-closed)
+                    w = _orden(p)[0]
+                    if w != "" and not _inerte(p, cuerpos) and w not in NO_EJECUTAN:
+                        hay_ejecutor = True
+        # Lo que se mira de una frase que no es solo lectura: su texto SIN las sustituciones que solo leen
+        # (`f=$(ls scripts/desplegar.sh)` no entrega; `echo "$(gh pr merge 5)"` no se deja limpiar y se mira entero).
+        vistas.append((texto if limpio is None else limpio, cuerpos, inerte, escribe))
+    out = []
+    for texto, cuerpos, inerte, escribe in vistas:
+        if inerte and not (escribe and hay_ejecutor):
+            continue
+        out.append(texto)
+        out.extend(_invertidas_vivas(texto))
+        for cuerpo, literal in cuerpos:
+            out.append(cuerpo)
+            if not literal:
+                out.extend(_invertidas_vivas(cuerpo, heredoc=True))
+    return out
+
+
+def tramo_en_texto(texto, conf):
+    """El primer tramo de un texto que casa con un patrón de entrega, o None. Se juzga tramo a tramo: un `--dry-run`
+    solo exime al tramo que lo lleva (`git push --dry-run && git push` entrega)."""
+    for tramo in tramos_de(texto):
         if "--dry-run" in tramo:
             continue
-        if any(p.search(tramo) for p in conf["entrega"]):
+        if any(p.search(f) for f in formas_del_tramo(tramo) for p in conf["entrega"]):
+            return tramo
+    return None
+
+
+def formas_del_tramo(tramo):
+    """El tramo tal cual y, si lleva algo delante de la orden (palabra de shell, variable, `env`, `time`, `sudo`, la
+    ruta del programa), también sin ello: `do gh pr merge 5` y `/opt/homebrew/bin/gh pr merge 5` entregan igual."""
+    t = tramo
+    for _vez in range(8):
+        m = PREFIJO.match(t)
+        if not m:
+            break
+        t = t[m.end():]
+    t = RUTA_DEL_PROGRAMA.sub("", t, count=1) if RUTA_DEL_PROGRAMA.match(t) else t
+    return [tramo] if t == tramo else [tramo, t]
+
+
+def tramo_que_entrega(cmd, conf):
+    """El primer tramo del comando que entrega (merge, push a main, deploy… según config), o None. Solo se busca en
+    lo que puede llegar a ejecutarse (`partes_ejecutables`): un texto que nombra la entrega no la hace."""
+    for parte in partes_ejecutables(cmd):
+        tramo = tramo_en_texto(parte, conf)
+        if tramo:
             return tramo
     return None
 
