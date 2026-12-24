@@ -114,6 +114,7 @@ EN = {
     "no sé cuándo tiene que saltar la puerta ({exc}); hasta arreglarlo no dejo entregar": "I do not know when the gate must fire ({exc}); until that is fixed I do not allow delivery",
     "disparo del contrato inválido ({exc})": "invalid contract trigger ({exc})",
     "disparo inválido ({exc}): hasta arreglarlo la puerta juzga en cada turno": "invalid trigger ({exc}): until it is fixed the gate judges every turn",
+    "el contrato ({ruta}) está en conflicto de git: dos ramas abrieron contrato y al juntarlas chocan. No se arregla a mano: `rompelo contrato --mio` deja el de esta rama y lo marca resuelto": "the contract ({ruta}) is in a git conflict: two branches opened a contract and they collide when merged. Do not fix it by hand: `rompelo contrato --mio` keeps this branch's contract and marks it resolved",
     "[rompelo] El usuario pide cerrar o entregar; la tarea {tid} no tiene nada pendiente ahora mismo. Si cambias algo, vuelve a `rompelo check` (y `rompelo cruce` si hay junta) y `rompelo close` antes de entregar.": "[rompelo] The user asks to close or deliver; task {tid} has nothing pending right now. If you change anything, run `rompelo check` (and `rompelo cruce` if there is a boundary) and `rompelo close` again before delivering.",
     "[rompelo] El usuario pide cerrar o entregar la tarea {tid}: la puerta la juzgará al terminar este turno y no dejará publicar (merge, push a main, despliegue) sin evidencia. Ahora mismo falta:\n": "[rompelo] The user asks to close or deliver task {tid}: the gate will judge it at the end of this turn and will not allow publishing (merge, push to main, deploy) without evidence. Missing right now:\n",
 }
@@ -597,10 +598,29 @@ def ruta_limpia(p):
     return isinstance(p, str) and p and not p.startswith("/") and ".." not in p.split("/") and "\x00" not in p
 
 
+def contrato_en_conflicto(f):
+    """¿El fichero del contrato lleva las marcas de un conflicto de git (una fusión a medias)? Ilegible: no."""
+    try:
+        with open(f, errors="replace") as fh:
+            lineas = fh.read().splitlines()
+    except OSError:
+        return False
+    return any(x.startswith("<<<<<<< ") for x in lineas) and any(x.startswith(">>>>>>> ") for x in lineas)
+
+
 def leer_contrato(root):
-    _, f = rutas(root)
+    f = rutas(root)[1]  # sin `_, f = …`: aquí `_` es la función que traduce
     try:
         c = leer_json(f)
+    except ValueError:
+        # Dos ramas abren contrato, las dos lo commitean y al juntarlas git deja las dos versiones dentro del fichero.
+        # Salía como «Expecting property name enclosed in double quotes: line 3 column 1»: ni decía que era una fusión
+        # ni qué hacer, y el gancho de parada bloqueaba el turno con ese mismo texto (24-12-2026).
+        if contrato_en_conflicto(f):
+            raise ValueError(_("el contrato ({ruta}) está en conflicto de git: dos ramas abrieron contrato y al juntarlas chocan. "
+                               "No se arregla a mano: `rompelo contrato --mio` deja el de esta rama y lo marca resuelto",
+                               ruta=os.path.relpath(f, root)))
+        raise
     except FileNotFoundError:
         # Un repo (o un repo anidado: claveon-feedback dentro de ClaveON_B2C) sin contrato salía como
         # «[Errno 2] No such file or directory: '…/task.json'»: el agente no sabía si era un fallo o un paso que faltaba.
@@ -3084,6 +3104,87 @@ def ref_por_defecto(root, base, h):
     return "HEAD"
 
 
+def cmd_contrato(root, args):
+    """`rompelo contrato --mio`: con el contrato en conflicto de git, deja el de ESTA rama y lo marca resuelto.
+
+    Por qué existe: el contrato viaja en la rama; dos ramas que lo abren chocan al juntarse, y el de la otra rama es
+    el contrato de SU tarea, así que la respuesta es casi siempre la misma. Pero darla pedía editar el fichero a
+    mano o un `git checkout --ours`, y mientras tanto ninguna orden de rompelo leía el contrato (24-12-2026).
+    Qué hace: saca del índice la versión de esta rama, comprueba que es un contrato, la escribe y hace `git add` de
+    ese fichero. Nada más: ni termina la fusión ni toca otra ruta. Si esta rama no traía contrato, no inventa uno."""
+    if args != ["--mio"]:
+        sys.exit(USO["contrato"])
+    f = rutas(root)[1]
+    rel = os.path.relpath(f, root)
+    try:
+        etapas = {}
+        for x in _nul(git_ok(root, "ls-files", "-u", "-z", "--", rel)):
+            meta = x.split("\t", 1)[0].split()  # «modo sha etapa\truta»
+            etapas[meta[2]] = meta[1]
+    except (GitError, IndexError) as exc:
+        sys.exit(f"rompelo contrato: no pude leer el índice de git: {exc}")
+    if not etapas:
+        if contrato_en_conflicto(f):
+            sys.exit(f"rompelo contrato: {rel} lleva marcas de conflicto, pero git ya no lo tiene por conflicto: no sé cuál era el de "
+                     "esta rama. Abre uno nuevo: rompelo init --force --id <ID> --scope <rutas> --check <ids>")
+        leer_contrato(root)  # ausente o ilegible por otra causa: que lo diga quien lo sabe decir
+        print(f"{rel} no está en conflicto: nada que resolver")
+        return 0
+    # En una fusión (y en un cherry-pick, un revert o un `git am` de un parche ajeno) lo de esta rama es la etapa 2.
+    # En un rebase git reproduce los commits de la rama SOBRE la otra: ahí lo de esta rama es la etapa 3. `git am`
+    # y el rebase por parches comparten carpeta (rebase-apply): los distingue el fichero `rebasing`.
+    def en_git(nombre):
+        return os.path.join(root, git_ok(root, "rev-parse", "--git-path", nombre).decode().strip())
+    en_rebase = os.path.isdir(en_git("rebase-merge")) or os.path.exists(en_git("rebase-apply/rebasing"))
+    mia, otra = ("3", "2") if en_rebase else ("2", "3")
+    if mia not in etapas:
+        sys.exit(f"rompelo contrato: esta rama no traía contrato (el que choca es el de la otra). Abre el tuyo: "
+                 "rompelo init --force --id <ID> --scope <rutas> --check <ids>")
+    crudo = git_ok(root, "cat-file", "blob", etapas[mia])
+    try:
+        c = json.loads(crudo.decode("utf-8"))
+    except ValueError as exc:
+        sys.exit(f"rompelo contrato: la versión de esta rama no es JSON válido ({exc}); no se escribe. "
+                 "Abre uno nuevo: rompelo init --force --id <ID> --scope <rutas> --check <ids>")
+    if not isinstance(c, dict) or any(k not in c for k in OBLIGATORIAS):
+        sys.exit("rompelo contrato: la versión de esta rama no es un contrato (faltan claves obligatorias); no se escribe. "
+                 "Abre uno nuevo: rompelo init --force --id <ID> --scope <rutas> --check <ids>")
+    tmp = f"{f}.{os.getpid()}.{time.monotonic_ns()}.tmp"  # los mismos bytes que guardó git, sin reescribir el JSON
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(crudo)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, f)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    try:
+        git_ok(root, "add", "--", rel)
+    except GitError as exc:
+        sys.exit(f"rompelo contrato: escrito el de esta rama, pero `git add {rel}` falló: {exc}")
+    # Qué se descarta se dice con lo que es, no con lo que se supone: si la otra rama traía otra versión de ESTA tarea
+    # (dos copias de trabajo sobre lo mismo), puede llevar algo que aquí falta, y se dice cómo verla.
+    try:
+        suyo = json.loads(git_ok(root, "cat-file", "blob", etapas[otra]).decode("utf-8")).get("id") if otra in etapas else None
+    except (GitError, ValueError, AttributeError):
+        suyo = None
+    if suyo is None:
+        resto = "la otra rama no traía un contrato legible"
+    elif suyo == c["id"]:
+        resto = (f"OJO: la otra rama traía otra versión de esta MISMA tarea; se queda la de aquí. "
+                 f"Para ver la otra: git cat-file -p {etapas[otra][:12]}")
+    else:
+        resto = f"se descarta el de la otra rama: tarea {suyo}"
+    print(f"contrato de esta rama recuperado: tarea {c['id']} · estado {c['estado']} ({resto})")
+    print(f"{rel} queda marcado como resuelto; la {'reorganización' if en_rebase else 'fusión'} la terminas tú")
+    print("Siguiente: si lo que has traído mete rutas ajenas en tu diff, rompelo base --mover <REF> --motivo '<qué se fusionó>'; "
+          "después rompelo check y rompelo close")
+    return 0
+
+
 def cmd_base(root, args):
     """Contra qué commit se mide la tarea. Sin argumentos: dónde está la base y qué ha entrado en HEAD desde
     entonces. `--mover [REF] --motivo TXT` la adelanta (REF por defecto HEAD): solo hacia delante y solo dentro
@@ -4025,7 +4126,8 @@ def hook_pretool(agente, ent, root):
         try:
             disparo_de(root)
         except Exception as exc:
-            m.append(_("disparo del contrato inválido ({exc})", exc=str(exc)))
+            if not contrato_en_conflicto(rutas(root)[1]):  # en conflicto ya lo dice el juicio, con su salida: una vez basta
+                m.append(_("disparo del contrato inválido ({exc})", exc=str(exc)))
         mj, sig, tid = juicio(root, agente)
         m += mj
     if not m:
@@ -4122,7 +4224,8 @@ def cmd_hook(agente, args):
             disparo = disparo_de(root)
         except Exception as exc:
             disparo = "turno"  # no sé cuándo saltar: salto (fail-closed) y lo digo
-            m = [_("disparo inválido ({exc}): hasta arreglarlo la puerta juzga en cada turno", exc=str(exc))] + m
+            if not contrato_en_conflicto(rutas(root)[1]):  # en conflicto ya lo dice el juicio, con su salida: una vez basta
+                m = [_("disparo inválido ({exc}): hasta arreglarlo la puerta juzga en cada turno", exc=str(exc))] + m
         if disparo == "entrega":
             if not cierre_declarado(root, tid, contrato_cerrado(root)):
                 return 0  # se está trabajando: la puerta salta al entregar (PreToolUse) o al declarar el cierre
@@ -4195,6 +4298,9 @@ USO = {
             "    contra qué commit se mide la tarea; --mover la adelanta (solo hacia delante, dentro de la historia de HEAD). Sin REF va a la\n"
             "    base común con el upstream (origin/main) si está por delante; si no, a HEAD. Sin REF nunca absorbe rutas del scope\n"
             "    (eso vacía el diff propio): da el REF de lo ajeno, o HEAD a propósito",
+    "contrato": "rompelo contrato --mio\n"
+                "    con el contrato en conflicto de git (dos ramas lo abrieron y se juntan): deja el de esta rama y lo marca resuelto.\n"
+                "    No termina la fusión ni toca otra ruta; el de la otra rama es el contrato de su tarea, no de esta",
     "status": "rompelo status                 tarea, huella, nivel, cambiados y el veredicto de verify",
     "verify": "rompelo verify [--json] [--ci [--estricto]]   el veredicto sin cerrar; --ci reejecuta los checks sin creer la evidencia",
     "close": "rompelo close                  cierra si no falta nada; imprime y guarda el informe en llano",
@@ -4221,6 +4327,7 @@ disparo:  `entrega` (defecto): la puerta salta al ENTREGAR (PreToolUse deniega l
   rompelo observe claude|codex   (lo llaman los hooks PostToolUse y PostToolUseFailure; JSON por stdin; nunca bloquea)
   {USO['nivel']} | {USO['permiso']}
   {USO['base']}
+  {USO['contrato']}
   {USO['state']}
   {USO['doctor']}
   rompelo <subcomando> --help    la ayuda de ese subcomando
@@ -4256,7 +4363,7 @@ def main(argv):
         sys.exit("rompelo: no estás dentro de un repositorio git")
     tabla = {"init": cmd_init, "status": cmd_status, "verify": cmd_verify, "check": cmd_check,
              "cruce": cmd_cruce, "close": cmd_close, "permiso": cmd_permiso, "nivel": cmd_nivel, "revisar": cmd_revisar,
-             "base": cmd_base, "hallazgo": cmd_hallazgo, "afirmar": cmd_afirmar}
+             "base": cmd_base, "contrato": cmd_contrato, "hallazgo": cmd_hallazgo, "afirmar": cmd_afirmar}
     if sub not in tabla:
         sys.exit(f"rompelo: subcomando desconocido '{sub}'\n{AYUDA}")
     try:

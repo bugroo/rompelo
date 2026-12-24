@@ -20,7 +20,8 @@ desplegar. Antes de desplegar:
    te dice qué entró y `rompelo base --mover --motivo '<qué PR se fusionó>'` adelanta la base (después, `rompelo
    check` otra vez). Sin REF va a la base común con el upstream (`origin/main`), nunca absorbe rutas de tu scope
    (eso vaciaría tu diff): tras un `git rebase`, es justo lo que hace falta. Un scope con corchetes literales
-   (`src/pages/[...slug].astro`) se escribe tal cual.
+   (`src/pages/[...slug].astro`) se escribe tal cual. Y si al traer otra rama el contrato sale en conflicto de git (las
+   dos ramas lo abrieron), no edites el fichero: `rompelo contrato --mio` deja el tuyo y lo marca resuelto.
 3. **Abre el contrato** con lo que la tarea de verdad necesita:
 
    ```
