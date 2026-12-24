@@ -50,6 +50,17 @@ echo x > x && git add -A && git commit -qm uno && echo y > x && git commit -qam 
 "$ROMPELO" init --id T4 --check ok >/dev/null 2>&1
 [ "$(base)" = "$(git rev-parse HEAD)" ] && ok "sin remoto la base es HEAD" || bad "base inesperada sin remoto: $(base)"
 
+echo "── un argumento que init no conoce es error (23-12-2026: \`init --base REF\` se descartaba en silencio y el contrato salía con otra base)"
+antes="$(cat .rompelo/task.json)"
+out="$("$ROMPELO" init --force --id T5 --check ok --base HEAD~1 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'no reconocido' && printf '%s' "$out" | grep -q -- '--base' && ok "init --base REF: rechazado, y dice qué argumento" || bad "init --base REF no se rechazó (rc=$rc)" "$out"
+printf '%s' "$out" | grep -q -- '--base-head' && printf '%s' "$out" | grep -q 'base --mover' && ok "y dice cómo se elige la base" || bad "el rechazo no dice cómo elegir la base" "$out"
+[ "$(cat .rompelo/task.json)" = "$antes" ] && ok "y el contrato que había no se toca" || bad "init rechazado escribió el contrato"
+out="$("$ROMPELO" init --force --id T6 --check ok suelto 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(cat .rompelo/task.json)" = "$antes" ] && ok "una palabra suelta también es error" || bad "init con una palabra suelta no se rechazó (rc=$rc)" "$out"
+out="$("$ROMPELO" init --force --id T7 --desc '--base no es una opción' --scope 'src/**' --check ok --junta --prueba --sin-detectar --disparo turno --base-head 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '"id": "T7"' .rompelo/task.json && grep -q -- '--base no es una opción' .rompelo/task.json && ok "todas las opciones conocidas siguen valiendo, y un valor que empieza por -- es un valor" || bad "init con todas las opciones conocidas falló (rc=$rc)" "$out"
+
 echo
 echo "pasan $PASS · fallan $FAIL"
 [ "$FAIL" -eq 0 ]

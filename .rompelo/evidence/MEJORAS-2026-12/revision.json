@@ -1,0 +1,274 @@
+{
+  "huella": "v2:054cb346adc111e4",
+  "base": "a76bd76db275b96bb95c19bdb49cb20288929dd1",
+  "cerrada": true,
+  "abierta": "2026-12-23T19:05:02+00:00",
+  "ficheros": [
+    {
+      "path": ".github/workflows/ci.yml",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": ".gitignore",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "CHANGELOG.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "README.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "adapters/skill/SKILL.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "bin/rompelo",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "checks/ocr-control-positivo.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "checks/ocr-review.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "checks/registry.json",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "config/obliga.json",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "docs/OCR.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "docs/disparo.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/control-positivo.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/cruce-ocr.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/cruce-revisor.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/ocr-review-test.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/puerta-citas-casos.json",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/puerta-citas-mutaciones.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/puerta-citas-test.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/revisar-independiente-mutaciones.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/revisar-independiente-test.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/rompelo-revisar-test.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/salida-roja-test.sh",
+      "estado": "revisado",
+      "motivo": ""
+    }
+  ],
+  "hallazgos": [
+    {
+      "id": "R1",
+      "path": "bin/rompelo",
+      "linea": 3446,
+      "categoria": "bug",
+      "severidad": "high",
+      "texto": "Revisor, primera pasada: una sustitucion con comillas dentro se leia con las comillas de fuera y la orden se partia por donde no era; lo que venia detras del punto y coma dejaba de mirarse."
+    },
+    {
+      "id": "R2",
+      "path": "bin/rompelo",
+      "linea": 1986,
+      "categoria": "bug",
+      "severidad": "medium",
+      "texto": "Revisor, primera pasada: un argumento mal escrito tras --independiente (el modelo pegado con un igual, o cerrar detras) lanzaba el revisor de pago con el modelo por defecto en vez de dar error de uso."
+    },
+    {
+      "id": "R3",
+      "path": "bin/rompelo",
+      "linea": 3752,
+      "categoria": "bug",
+      "severidad": "high",
+      "texto": "Revisor, segunda pasada: zsh calcula el indice que sigue a una expansion sencilla y ejecuta la sustitucion que lleve, aunque venga entre comillas simples; la puerta la daba por entendida."
+    },
+    {
+      "id": "R4",
+      "path": "bin/rompelo",
+      "linea": 3386,
+      "categoria": "bug",
+      "severidad": "high",
+      "texto": "Revisor, segunda pasada: en zsh printf evalua como aritmetica el argumento de un formato numerico y ejecuta lo que lleve el indice de un parametro que exista; printf contaba como lector."
+    },
+    {
+      "id": "R5",
+      "path": "CHANGELOG.md",
+      "linea": 26,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "Revisor, segunda pasada: una cifra de la bateria del revisor escrita a mano en el CHANGELOG no coincidia con la de la documentacion."
+    },
+    {
+      "id": "R6",
+      "path": "bin/rompelo",
+      "linea": 2015,
+      "categoria": "security",
+      "severidad": "high",
+      "texto": "Revisor, tercera pasada: las tres herramientas iban en la opcion que solo quita la pregunta y se cargaban los ajustes del proyecto: medido con el CLI real, la sesion arrancaba con 20 herramientas, ejecutaba los ganchos del repo revisado y leia un fichero de fuera del repo."
+    },
+    {
+      "id": "R7",
+      "path": "bin/rompelo",
+      "linea": 2062,
+      "categoria": "bug",
+      "severidad": "medium",
+      "texto": "Revisor, tercera pasada (carrera): el manifiesto se leia antes de lanzar el revisor y se reescribia entero al volver: lo marcado o apuntado mientras miraba se perdia y un manifiesto cerrado mientras tanto volvia a abrirse."
+    },
+    {
+      "id": "R8",
+      "path": "docs/disparo.md",
+      "linea": 306,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "Revisor, tercera pasada: el apartado 6 decia 14 mutaciones y la tabla y el CHANGELOG 15; segunda vez que una cifra llevada a mano sale mal."
+    },
+    {
+      "id": "R9",
+      "path": "bin/rompelo",
+      "linea": 2019,
+      "categoria": "security",
+      "severidad": "low",
+      "texto": "Revisor, cuarta pasada: un .env con seguimiento que cambie en la tarea viajaba entero en el fichero del diff, aunque el revisor tenga negado leerlo."
+    },
+    {
+      "id": "R10",
+      "path": "tests/revisar-independiente-mutaciones.py",
+      "linea": 127,
+      "categoria": "test",
+      "severidad": "medium",
+      "texto": "Revisor, quinta pasada: una mutacion cuya bateria no llega a su resumen (fuente que no compila, plazo, entorno) contaba como vista y el check salia en verde sin que ningun caso la hubiera visto."
+    },
+    {
+      "id": "R11",
+      "path": "tests/puerta-citas-mutaciones.py",
+      "linea": 212,
+      "categoria": "test",
+      "severidad": "low",
+      "texto": "Revisor, quinta pasada: un fuente mutado que no compila o no carga contaba como vista sin haber pasado por ningun caso de la bateria."
+    },
+    {
+      "id": "P1",
+      "path": "bin/rompelo",
+      "linea": 3814,
+      "categoria": "bug",
+      "severidad": "high",
+      "texto": "Propio, contraste con los shells: unas comillas o una barra en la orden bastaban para que el patron no la reconociera (el programa entre comillas, una barra delante, la ruta de -C entre comillas)."
+    },
+    {
+      "id": "P2",
+      "path": "bin/rompelo",
+      "linea": 3814,
+      "categoria": "bug",
+      "severidad": "medium",
+      "texto": "Propio: al mirar cada tramo como lo recibe el programa, una palabra con espacios dentro (una ruta entre comillas) se partia en dos y el patron dejaba de casar."
+    },
+    {
+      "id": "P3",
+      "path": "bin/rompelo",
+      "linea": 3831,
+      "categoria": "bug",
+      "severidad": "medium",
+      "texto": "Propio, contraste con los shells: en una orden que no se puede leer (un heredoc sin cerrar) una comilla suelta tapaba unas comillas invertidas que el shell si ejecuta."
+    },
+    {
+      "id": "P4",
+      "path": "tests/revisar-independiente-test.sh",
+      "linea": 100,
+      "categoria": "test",
+      "severidad": "medium",
+      "texto": "Propio, primera corrida completa de las mutaciones del revisor: ignorar el error del CLI cuando trae un JSON bien formado no lo veia ningun caso (33 vistas de 34)."
+    },
+    {
+      "id": "P5",
+      "path": "docs/disparo.md",
+      "linea": 129,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "Propio, dos sobreafirmaciones sobre las 8 ordenes que pasan a juzgarse: primero decia que 5 eran entregas que no se veian; despues, que 3 se ejecutaron de verdad, dos de ellas un guion de salida a produccion. Leidas una a una: una subida de prueba sobre un repo temporal, dos de un guion de solo lectura cuyo nombre casa con el patron, y 5 citas. Ninguna es una entrega de verdad."
+    },
+    {
+      "id": "P6",
+      "path": "checks/registry.json",
+      "linea": 211,
+      "categoria": "test",
+      "severidad": "medium",
+      "texto": "Propio, relectura final: el check nuevo de mutaciones del revisor no cabia en el plazo por defecto (900 s): una bateria sola tarda 61 s con la maquina cargada y son 39; habria salido como instrumento cortado."
+    },
+    {
+      "id": "P7",
+      "path": "docs/disparo.md",
+      "linea": 41,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "Propio, relectura final: las cifras del motivo (838 transcripciones, 48 de 74, 65 por ciento) eran de la primera medida y no coincidian con la evidencia final (839, 48 de 75, 64 por ciento) en el codigo, la documentacion y el CHANGELOG."
+    }
+  ],
+  "_ayuda": "estado: revisado | saltado (+ motivo). hallazgos: [{id, path, linea, categoria, severidad, texto}]. Luego `rompelo revisar --cerrar`.",
+  "fecha": "2026-12-23T21:03:41+00:00",
+  "n_revisados": 23,
+  "n_saltados": 0,
+  "n_hallazgos": 18
+}

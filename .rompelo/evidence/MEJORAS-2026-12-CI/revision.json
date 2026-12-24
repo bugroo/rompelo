@@ -1,0 +1,97 @@
+{
+  "huella": "v2:1ffd0057d7822edc",
+  "base": "1f7e51abaa239556c8f2bb134d710febf23752eb",
+  "cerrada": true,
+  "abierta": "2026-12-23T21:58:18+00:00",
+  "ficheros": [
+    {
+      "path": "CHANGELOG.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "bin/rompelo",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "checks/registry.json",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "docs/disparo.md",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/control-positivo.py",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/cruce-hooks-entrega.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/portabilidad-test.sh",
+      "estado": "revisado",
+      "motivo": ""
+    },
+    {
+      "path": "tests/rompelo-init-base-test.sh",
+      "estado": "revisado",
+      "motivo": ""
+    }
+  ],
+  "hallazgos": [
+    {
+      "id": "CI-1",
+      "path": "bin/rompelo",
+      "linea": 1372,
+      "categoria": "bug",
+      "severidad": "medium",
+      "texto": "init descarta en silencio un argumento que no conoce: `init --base REF` crea el contrato con la base por defecto y no con la pedida. Visto al abrir este mismo contrato."
+    },
+    {
+      "id": "CI-2",
+      "path": "tests/control-positivo.py",
+      "linea": 322,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "Del revisor independiente (segunda pasada): el comentario de _mutacion_rota decia que el guion de revisar no cabe en los 900 s de correr, y este mismo cambio sube ese plazo a 2700 s."
+    },
+    {
+      "id": "CI-3",
+      "path": "docs/disparo.md",
+      "linea": 383,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "Del revisor independiente (segunda pasada): la tabla de baterias dice 19 casos de portabilidad y el cambio la deja en 29. Al cotejar el resto de la tabla con lo que imprime cada bateria: stop 262 por 285, observador 113 por 136, revisar 32 por 42."
+    },
+    {
+      "id": "CI-4",
+      "path": "tests/cruce-hooks-entrega.sh",
+      "linea": 10,
+      "categoria": "documentation",
+      "severidad": "low",
+      "texto": "El comentario y el registro de cambios decian que nadie corria este guion desde el 28-10: es una inferencia, no una medida."
+    }
+  ],
+  "_ayuda": "estado: revisado | saltado (+ motivo). hallazgos: [{id, path, linea, categoria, severidad, texto}]. Luego `rompelo revisar --cerrar`.",
+  "independiente": {
+    "huella": "v2:1ffd0057d7822edc",
+    "modelo": "sonnet",
+    "segundos": 56.1,
+    "coste_usd": 0.39965349999999994,
+    "turnos": 24,
+    "n_hallazgos": 0,
+    "fecha": "2026-12-23T21:59:36+00:00",
+    "argv_sha": "631a25b5a0bb"
+  },
+  "fecha": "2026-12-23T22:00:51+00:00",
+  "n_revisados": 8,
+  "n_saltados": 0,
+  "n_hallazgos": 4
+}

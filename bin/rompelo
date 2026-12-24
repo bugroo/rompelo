@@ -18,7 +18,7 @@ Decide código normal. El modelo pide; esto concede. Fail-closed: un repo alista
 contrato ilegible bloquea. Repos fuera de la allowlist: silencio, y no se ejecuta nada.
 Tope de 3 bloqueos por sesión y tarea.
 """
-import collections, contextlib, datetime, fcntl, fnmatch, hashlib, json, os, re, signal, stat, sys, threading, time
+import collections, contextlib, datetime, fcntl, fnmatch, hashlib, json, os, re, shlex, signal, stat, sys, threading, time
 # `subprocess` se importa donde se usa (`_sp()`): el observador corre tras CADA herramienta y ya no lanza ningún
 # proceso, e importarlo de más costaba ~2,5 ms por invocación (medido el 11-09-2026, python 3.9; `tempfile`, que
 # ya no se usa, otros 3,5 ms).
@@ -1098,6 +1098,28 @@ def ejecutar(argv, cwd, timeout=TIMEOUT_DEFECTO):
 
 
 _EJECUTADOS = {}  # (argv, cwd) → (id que lo ejecutó, evidencia): dentro de una invocación, un mismo comando corre una vez
+_SALIDAS = {}     # id → salida del comando en esta invocación (solo memoria: la evidencia nunca la lleva)
+
+
+def guardar_salida_roja(root, cid):
+    """La cola de la salida de un check que acaba de salir rojo, en un fichero LOCAL (state/salidas, modo 600, fuera del
+    repo y de la evidencia): un rojo sin salida obliga a repetir el check a mano para saber qué falló (23-12-2026: una
+    suite de 10 min en rojo por un `dist/` viejo costó otros 20 en averiguarlo). No se imprime: la salida de una orden
+    puede llevar un secreto y lo impreso llega al chat; quien la necesite la lee, y decide cómo. Devuelve la ruta o None."""
+    salida = _SALIDAS.get(cid)
+    if not salida:
+        return None
+    try:
+        d = os.path.join(ESTADO, "salidas", hashlib.sha256(root.encode("utf-8", "surrogateescape")).hexdigest()[:16])
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        f = os.path.join(d, re.sub(r"[^A-Za-z0-9._-]", "_", cid) + ".log")
+        cola = "\n".join(salida.splitlines()[-400:])[-65536:]
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
+            fh.write(cola + "\n")
+        return f
+    except OSError:
+        return None
 
 
 def ejecutar_check(cid, root):
@@ -1121,7 +1143,7 @@ def ejecutar_check(cid, root):
             e = {k: v for k, v in e0.items() if k not in ("id", "definicion", "control_positivo", "instrumento", "huella", "compartida_con")}
             e["compartida_con"] = de
         else:
-            e, _salida = ejecutar(argv, cwd, timeout=plazo)
+            e, _SALIDAS[cid] = ejecutar(argv, cwd, timeout=plazo)
             _EJECUTADOS[clave] = (cid, dict(e))
         if cp is not None:
             e["instrumento"] = "operativo"
@@ -1347,7 +1369,25 @@ def base_de_inicio(root, args):
     return h, ""
 
 
+INIT_CON_VALOR = ("--id", "--desc", "--scope", "--check", "--disparo")
+INIT_SIN_VALOR = ("--junta", "--prueba", "--force", "--sin-detectar", "--base-head")
+
+
 def cmd_init(root, args):
+    # Un argumento que init no conoce es error, como en `check`: `init --base REF` se descartaba en silencio y el
+    # contrato salía con la base por defecto, no con la pedida (23-12-2026). Se mira antes de escribir nada.
+    sobrantes, i = [], 0
+    while i < len(args):
+        if args[i] in INIT_CON_VALOR:
+            i += 2  # su valor es un valor aunque empiece por `--`
+            continue
+        if args[i] not in INIT_SIN_VALOR:
+            sobrantes.append(args[i])
+        i += 1
+    if sobrantes:
+        sys.exit(f"rompelo init: argumento(s) no reconocido(s): {' '.join(sobrantes)}\n"
+                 "La base se elige con --base-head o, con el contrato ya abierto, con `rompelo base --mover REF --motivo TXT`.\n"
+                 + USO["init"])
     d, f = rutas(root)
     if os.path.exists(f) and "--force" not in args:
         sys.exit(f"ya existe {f} (usa --force para sobrescribir)")
@@ -1467,6 +1507,9 @@ def cmd_check(root, args):
         if motivo:
             fallos += 1
             print("    " + motivo)
+            f_salida = guardar_salida_roja(root, e.get("compartida_con") or cid)
+            if f_salida:
+                print(f"    la cola de su salida queda en {f_salida} (local, fuera del repo; puede llevar datos: léela con filtro, p. ej. `grep -nE 'FAIL|Error|✗' …`)")
         if e.get("compartida_con"):
             print(f"    = mismo comando que `{e['compartida_con']}` (argv y cwd iguales): no se repite, la evidencia se comparte")
         print("    → " + resumen_check(reg, e))
@@ -1821,33 +1864,24 @@ def numstat(root, base, cambiados):
     return out
 
 
+REGLAS_CASA = ("CLAUDE.md", "AGENTS.md")
+
+
 def reglas_para(root, cambiados):
-    """Las reglas de revisión por fichero: si `ocr` está en PATH, `ocr delegate rule --format json` (sin LLM: solo
-    selección y reglas, doc oficial leída 16-09-2026) agrupa los ficheros por regla. Si no, las rutas de reglas de la
-    casa que existan. Nunca falla: devuelve texto para el manifiesto."""
-    lineas = []
-    ocr = None
-    for d in os.environ.get("PATH", "").split(os.pathsep):
-        if os.path.isfile(os.path.join(d, "ocr")) and os.access(os.path.join(d, "ocr"), os.X_OK):
-            ocr = os.path.join(d, "ocr")
-            break
-    if ocr and cambiados:
-        try:
-            r = _sp().run([ocr, "delegate", "rule", "--format", "json", *cambiados], cwd=root, capture_output=True, text=True, timeout=60)
-            d = json.loads(r.stdout) if r.returncode == 0 else None
-        except (OSError, ValueError, _sp().TimeoutExpired):
-            d = None
-        if isinstance(d, dict) and isinstance(d.get("groups"), list):
-            for g in d["groups"]:
-                lineas.append(f"── reglas ({g.get('source')}: {g.get('pattern')}) para: " + ", ".join(g.get("files") or []))
-                lineas.append(str(g.get("rule") or "").rstrip())
-            return "\n".join(lineas)
-        lineas.append("ocr delegate rule no respondió; reglas de la casa a mano:")
-    else:
-        lineas.append("ocr no está en PATH (alibaba/open-code-review, opcional): reglas de la casa a mano:")
-    for f in (os.path.join(os.path.expanduser("~"), ".opencodereview", "rule.json"), os.path.join(root, ".opencodereview", "rule.json")):
-        lineas.append(("  " + f) if os.path.isfile(f) else f"  ({f} no existe)")
-    return "\n".join(lineas)
+    """Dónde están las reglas de la casa que tocan a estos ficheros: los CLAUDE.md / AGENTS.md de la raíz y de cada carpeta
+    por encima de un fichero cambiado. Solo las nombra: quien revisa las lee. Hasta el 23-12-2026 esto llamaba a
+    `ocr delegate rule` (alibaba/open-code-review): sin reglas propias instaladas devolvía su lista genérica, la misma
+    para cualquier repo, y ataba el manifiesto a un binario de terceros. Nunca falla: devuelve texto para el manifiesto."""
+    carpetas = {""}
+    for p in cambiados:
+        d = os.path.dirname(p)
+        while d:
+            carpetas.add(d)
+            d = os.path.dirname(d)
+    hay = sorted(os.path.join(d, n) for d in carpetas for n in REGLAS_CASA if os.path.isfile(os.path.join(root, d, n)))
+    if not hay:
+        return "reglas de la casa: no hay CLAUDE.md ni AGENTS.md en la raíz ni por encima de los ficheros cambiados"
+    return "reglas de la casa (se leen antes de revisar):\n" + "\n".join(f"  {f}" for f in hay)
 
 
 CRITERIO_REVISION = """criterio (destilado de open-code-review, 16-09-2026):
@@ -1873,6 +1907,8 @@ def cmd_revisar(root, args):
     f = os.path.join(ev, "revision.json")
     if args and args[0] in ("--revisado", "--saltado", "--hallazgo"):
         return marcar_revision(root, ev, f, cambiados, hu, args)
+    if args and args[0] == "--independiente":
+        return revision_independiente(root, c, ev, cambiados, suj, hu, args[1:])
     sobrantes = [a for a in args if a != "--cerrar"]
     if sobrantes:
         sys.exit(f"rompelo revisar: argumento(s) no reconocido(s): {' '.join(sobrantes)}\n{USO['revisar']}")
@@ -1889,6 +1925,8 @@ def cmd_revisar(root, args):
           "ficheros": [{"path": p, "estado": str(previos.get(p, {}).get("estado") or ""), "motivo": str(previos.get(p, {}).get("motivo") or "")} for p in cambiados],
           "hallazgos": list(viejo.get("hallazgos") or []) if previos else [],
           "_ayuda": "estado: revisado | saltado (+ motivo). hallazgos: [{id, path, linea, categoria, severidad, texto}]. Luego `rompelo revisar --cerrar`."}
+    if previos and isinstance(viejo.get("independiente"), dict):
+        rv["independiente"] = viejo["independiente"]  # el revisor ya miró este árbol: sus RI-n siguen arriba y el cierre lo dice
     escribir_evidencia(ev, "revision.json", rv)
     ns = numstat(root, c.get("base"), cambiados)
     ob = obligaciones_por_ruta(root, cambiados)
@@ -1908,6 +1946,172 @@ def cmd_revisar(root, args):
     print(reglas_para(root, cambiados))
     print(CRITERIO_REVISION)
     print(f"manifiesto: {f}\n  rellena `estado` (revisado | saltado + motivo) en cada fichero y `hallazgos`; después: rompelo revisar --cerrar")
+    return 0
+
+
+REVISOR_MODELO = "sonnet"   # fijado: el revisor nunca hereda el modelo de quien lo lanza
+REVISOR_TOPE_USD = "3.00"
+REVISOR_PLAZO = 1200
+# Solo lectura de verdad: leer y buscar. Sin Bash: con `git diff` permitido, `--no-index` lee cualquier fichero del disco
+# y `--output=` escribe donde quiera, y las reglas de `Read(...)` no miran lo que hace una orden. El diff se le da en un fichero.
+# Las tres van en `--tools`, que es lo que decide qué herramientas EXISTEN en la sesión: `--allowedTools` solo quita la
+# pregunta (medido el 23-12-2026 con el CLI 2.1.357: sin `--tools` la sesión arrancaba con 20, entre ellas Skill,
+# Workflow, SendMessage, RemoteTrigger y CronCreate). Y la sesión va en `--restricted`: no carga los ajustes del usuario
+# ni los del repo revisado (con `--setting-sources project` los ganchos de su `.claude/settings.json` se ejecutaban,
+# medido) y no lee fuera del repo y de la carpeta del diff. Un CLI anterior a 2.1.248 no conoce `--restricted`: sale con
+# error y cuenta como «no se pudo mirar», nunca como revisado. Cruce con el CLI de verdad: tests/cruce-revisor.sh.
+REVISOR_PERMITIDO = ("Read", "Grep", "Glob")
+REVISOR_NEGADO = ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent",
+                  "Read(~/.ssh/**)", "Read(~/.gnupg/**)", "Read(~/.password-store/**)", "Read(~/.aws/**)", "Read(~/.config/**)", "Read(~/.claude/**)",
+                  "Read(~/.netrc)", "Read(~/.npmrc)", "Read(~/Desktop/**)", "Read(~/Documents/**)", "Read(~/Library/**)", "Read(**/.env)", "Read(**/.env.*)")
+REVISOR_ESQUEMA = {"type": "object", "required": ["hallazgos"], "additionalProperties": False, "properties": {"hallazgos": {
+    "type": "array", "items": {"type": "object", "required": ["path", "texto"], "additionalProperties": False, "properties": {
+        "path": {"type": "string"}, "linea": {"type": "integer"}, "categoria": {"type": "string"}, "severidad": {"type": "string"},
+        "texto": {"type": "string"}}}}}}
+REVISOR_ENCARGO = """Eres el revisor independiente de un cambio que está a punto de entregarse. No lo has escrito tú y no conoces la
+conversación en la que se escribió: solo cuenta lo que hay en el repositorio.
+
+Tarea: {desc}
+El diff completo respecto a la base ({base}) está en este fichero: {diff}
+Un fichero «nuevo» que no esté en el diff aún no tiene seguimiento de git: léelo entero. Ficheros cambiados:
+{ficheros}
+
+Solo puedes leer y buscar (Read, Grep, Glob). No puedes ejecutar ni modificar nada.
+
+Revisa CADA fichero de la lista de verdad: su diff, el fichero entero si hace falta, y quién lo usa. Mira también las
+relaciones entre ficheros (un contrato roto, una llamada que no se actualizó, un texto que se compone de dos sitios).
+Las reglas de la casa están en el CLAUDE.md, AGENTS.md o README del repositorio.
+
+Cuenta como hallazgo lo que da un resultado incorrecto (también un texto que le sale mal al usuario), rompe una regla
+de la casa, deja un fallo sin detectar (una prueba o un guardián que no puede salir en rojo, o que sale en rojo cuando
+no toca) o rompe un contrato entre dos piezas que se despliegan por separado. No cuentan los gustos, el estilo ni las
+mejoras opcionales. Precisión antes que volumen: si el cambio está bien, la lista va vacía.
+
+Tu respuesta final es SOLO un objeto JSON, sin texto alrededor:
+{{"hallazgos": [{{"path": "ruta", "linea": 0, "categoria": "bug|security|performance|maintainability|test|style|documentation|other", "severidad": "critical|high|medium|low", "texto": "qué falla y por qué"}}]}}"""
+
+
+def revision_independiente(root, c, ev, cambiados, suj, hu, args):
+    """`rompelo revisar --independiente [--modelo M]`: un par de ojos que no escribió el cambio. Lanza un revisor en
+    contexto nuevo (`claude -p`, modelo fijado, SOLO lectura) sobre el diff de la tarea y apunta sus hallazgos en el
+    manifiesto como RI-n (`origen: independiente`); al cerrar pasan al contrato y necesitan disposición como cualquier otro.
+    No marca ningún fichero como revisado: eso sigue siendo de quien entrega. Sustituye a `ocr.review` (23-12-2026).
+
+    Triestado: 0 = revisó (con o sin hallazgos) · 2 = no pudo mirar (sin `claude`, plazo, respuesta que no es el JSON
+    pedido): el manifiesto no se toca y NO cuenta como «sin hallazgos». Medido el 23-12-2026: ve casi todo lo sembrado
+    en un banco y poco de lo que se escapa de verdad (0 de 4 en tres cambios reales, con otros cinco hallazgos ciertos);
+    es un complemento de los checks y del cruce, nunca su sustituto."""
+    if args and not (len(args) == 2 and args[0] == "--modelo" and args[1] and not args[1].startswith("-")):
+        # `--modelo=opus`, `--modelos x` o un `--cerrar` detrás lanzaban el revisor (de pago) con el modelo por defecto
+        sys.exit(f"rompelo revisar --independiente: argumento(s) no reconocido(s): {' '.join(args)}\n{USO['revisar']}")
+    rv = leer_evidencia(ev, "revision.json")
+    if not isinstance(rv, dict) or rv.get("huella") != hu:
+        print("rompelo revisar --independiente: no hay manifiesto para este árbol; ábrelo primero con `rompelo revisar`")
+        return 2
+    if rv.get("cerrada"):
+        print("rompelo revisar --independiente: el manifiesto ya está cerrado sobre esta huella; nada que añadir")
+        return 2
+    # Si el repo vive bajo una carpeta que el revisor tiene negada (~/Documents, ~/.config…) no puede abrir ni un
+    # fichero del árbol: contestaría «sin hallazgos» sin haber mirado.
+    real = os.path.realpath(root) + os.sep
+    for neg in REVISOR_NEGADO:
+        m = re.fullmatch(r"Read\(~/(.+)/\*\*\)", neg)
+        if m and real.startswith(os.path.realpath(os.path.expanduser("~/" + m.group(1))) + os.sep):
+            print(f"rompelo revisar --independiente: no se pudo mirar: el repo está bajo ~/{m.group(1)}, que el revisor tiene negado leer. El manifiesto no cambia: esto NO es «sin hallazgos»")
+            return 2
+    modelo = valor(args, "--modelo") or REVISOR_MODELO
+    base = str(c.get("base") or "")
+    lista = "\n".join(f"  {'borrado' if suj.get(p) == 'D' else ('nuevo' if git(root, 'cat-file', '-e', f'{ref_base(root, base)}:{p}').returncode != 0 else 'modificado'):10} {p}" for p in cambiados)
+    import shutil, tempfile
+    tmp = tempfile.mkdtemp(prefix="rompelo-revisor-")   # fuera del repo: no cambia la huella ni entra en el commit
+    try:
+        return _revisar_con(root, c, ev, cambiados, hu, rv, modelo, base, lista, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)   # es una copia del código: no se queda
+
+
+def _revisar_con(root, c, ev, cambiados, hu, rv, modelo, base, lista, tmp):
+    # Lo que el revisor tiene negado leer dentro del repo tampoco le llega por el diff: un `.env` con seguimiento que
+    # cambió en la tarea viajaría entero, con lo que guarde, en el fichero que sí puede leer.
+    negados = [m.group(1) for m in (re.fullmatch(r"Read\(\*\*/(.+)\)", n) for n in REVISOR_NEGADO) if m]
+    sin_diff = [p for p in cambiados if any(fnmatch.fnmatchcase(os.path.basename(p), g) for g in negados)]
+    con_diff = [p for p in cambiados if p not in sin_diff]
+    if sin_diff:
+        lista += "\nVan sin diff y no puedes leerlos (rutas de secretos): " + ", ".join(sin_diff)
+    # En bytes: un fichero que no es UTF-8 no puede tumbar la revisión. Sin rutas, `git diff` daría el diff ENTERO.
+    d = _sp().run(["git", "-C", root, "diff", "--no-ext-diff", "--no-color", ref_base(root, base), "--", *con_diff], capture_output=True) if con_diff else None
+    if d is not None and d.returncode != 0:
+        print(f"rompelo revisar --independiente: no se pudo mirar (git diff salió con {d.returncode}). El manifiesto no cambia")
+        return 2
+    f_diff = os.path.join(tmp, "CAMBIO.diff")
+    with open(os.open(f_diff, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+        fh.write(d.stdout if d is not None else b"")
+    encargo = REVISOR_ENCARGO.format(desc=str(c.get("descripcion") or c.get("id") or "").strip() or "(sin descripción)", base=base[:12] or "HEAD", ficheros=lista, diff=f_diff)
+    argv = [os.environ.get("ROMPELO_REVISOR_BIN") or "claude", "-p", encargo, "--model", modelo, "--output-format", "json",
+            "--no-session-persistence", "--strict-mcp-config", "--restricted", "--add-dir", tmp,
+            "--tools", ",".join(REVISOR_PERMITIDO), "--allowedTools", *REVISOR_PERMITIDO,
+            "--settings", json.dumps({"permissions": {"deny": list(REVISOR_NEGADO)}}),
+            "--max-budget-usd", REVISOR_TOPE_USD, "--json-schema", json.dumps(REVISOR_ESQUEMA)]
+    sp = _sp()
+    t0 = time.monotonic()
+    try:
+        r = sp.run(argv, cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True, timeout=REVISOR_PLAZO)
+    except (OSError, sp.TimeoutExpired) as exc:
+        print(f"rompelo revisar --independiente: no se pudo mirar ({exc.__class__.__name__}): el revisor no arrancó o agotó el plazo de {REVISOR_PLAZO} s. El manifiesto no cambia")
+        return 2
+    seg = round(time.monotonic() - t0, 1)
+    resp = None
+    try:
+        j = json.loads(r.stdout[r.stdout.index("{"):])
+        if r.returncode == 0 and not j.get("is_error"):
+            resp = j.get("structured_output")
+            if not isinstance(resp, dict):
+                m = re.search(r"\{.*\}", str(j.get("result") or ""), re.S)
+                resp = json.loads(m.group(0)) if m else None
+    except ValueError:
+        j = {}
+    hall = resp.get("hallazgos") if isinstance(resp, dict) else None
+    if not isinstance(hall, list) or not all(isinstance(h, dict) and str(h.get("path") or "").strip() and str(h.get("texto") or "").strip() for h in hall):
+        print(f"rompelo revisar --independiente: no se pudo mirar (código {r.returncode} en {seg} s; la respuesta no es el JSON pedido). El manifiesto no cambia: esto NO es «sin hallazgos»")
+        return 2
+    # El revisor tarda minutos y el manifiesto es de quien entrega: lo que haya marcado o apuntado mientras tanto está en
+    # el disco, no en la copia de antes de lanzarlo. Se relee; si se cerró o ya es de otro árbol no se toca, y lo que el
+    # revisor encontró se enseña para que no se pierda.
+    rv = leer_evidencia(ev, "revision.json")
+    if not isinstance(rv, dict) or rv.get("huella") != hu or rv.get("cerrada"):
+        print(f"rompelo revisar --independiente: el manifiesto se cerró o cambió mientras el revisor miraba ({seg} s). No se apunta nada; esto es lo que encontró ({len(hall)}):")
+        for h in hall:
+            print(f"  {str(h['path']).strip()}" + (f":{h['linea']}" if isinstance(h.get("linea"), int) and h["linea"] > 0 else "") + f"\n      {str(h['texto']).strip()}")
+        print("Si sigue valiendo, ábrelo otra vez (`rompelo revisar`) y vuelve a lanzar el revisor, o apúntalo con `rompelo revisar --hallazgo`.")
+        return 2
+    propios = [h for h in (rv.get("hallazgos") or []) if not (isinstance(h, dict) and h.get("origen") == "independiente")]
+    # También los del contrato: un RI-1 de una vuelta ya cerrada sigue allí, y `--cerrar` no añade un id que ya está
+    # (un RI-1 nuevo sobre otro defecto se habría perdido sin decir nada).
+    usados = {str(h.get("id")) for h in propios + list(c.get("hallazgos") or []) if isinstance(h, dict)}
+    nuevos, n = [], 0
+    for h in hall:
+        n += 1
+        while f"RI-{n}" in usados:
+            n += 1
+        x = {"id": f"RI-{n}", "path": str(h["path"]).strip(), "texto": str(h["texto"]).strip(), "origen": "independiente"}
+        if isinstance(h.get("linea"), int) and h["linea"] > 0:
+            x["linea"] = h["linea"]
+        # Una categoría o severidad que no conoce la casa no tumba el hallazgo ni se cuela por debajo: `other`, y la más alta.
+        x["categoria"] = str(h.get("categoria") or "").lower() if str(h.get("categoria") or "").lower() in CATEGORIAS else "other"
+        x["severidad"] = str(h.get("severidad") or "").lower() if str(h.get("severidad") or "").lower() in SEVERIDADES else "high"
+        nuevos.append(x)
+    resumen = {"huella": hu, "modelo": modelo, "segundos": seg, "coste_usd": j.get("total_cost_usd"), "turnos": j.get("num_turns"),
+               "n_hallazgos": len(nuevos), "fecha": ahora(), "argv_sha": hashlib.sha256(json.dumps(argv).encode()).hexdigest()[:12]}
+    rv["hallazgos"] = propios + nuevos
+    rv["independiente"] = resumen
+    escribir_evidencia(ev, "revision.json", rv)
+    escribir_evidencia(ev, "revisor.json", resumen)
+    coste = f", {resumen['coste_usd']:.2f} $" if isinstance(resumen["coste_usd"], (int, float)) else ""
+    print(f"revisor independiente ({modelo}, {seg} s{coste}): {len(nuevos)} hallazgo(s) sobre {len(cambiados)} fichero(s)")
+    for x in nuevos:
+        print(f"  {x['id']} [{x['severidad']}/{x['categoria']}] {x['path']}" + (f":{x['linea']}" if x.get("linea") else "") + f"\n      {x['texto']}")
+    print("No sustituye tu revisión: marca cada fichero (`rompelo revisar --revisado …`) y cierra (`rompelo revisar --cerrar`)."
+          + (" Cada RI-n pasará al contrato y necesitará disposición: compruébalo en el código antes de confirmarlo o rechazarlo." if nuevos else ""))
     return 0
 
 
@@ -2019,6 +2223,7 @@ def cerrar_revision(root, c, ev, f, cambiados, hu):
             print("  - " + e)
         return 1
     rv.update({"cerrada": True, "fecha": ahora(), "n_revisados": n_rev, "n_saltados": n_salt, "n_hallazgos": len(hall)})
+    ri = rv.get("independiente") if isinstance(rv.get("independiente"), dict) and rv["independiente"].get("huella") == hu else None
     escribir_evidencia(ev, "revision.json", rv)
     c = leer_contrato(root)
     existentes = {str(h.get("id")) for h in (c.get("hallazgos") or []) if isinstance(h, dict)}
@@ -2026,10 +2231,11 @@ def cerrar_revision(root, c, ev, f, cambiados, hu):
     for h in hall:
         if h["id"] in existentes:
             continue
-        c.setdefault("hallazgos", []).append({k: h.get(k) for k in ("id", "texto", "path", "linea", "categoria", "severidad") if h.get(k) is not None})
+        c.setdefault("hallazgos", []).append({k: h.get(k) for k in ("id", "texto", "path", "linea", "categoria", "severidad", "origen") if h.get(k) is not None})
         nuevos += 1
     c["segunda_pasada"] = (f"revisión con manifiesto sobre {hu}: {n_rev} revisado(s), {n_salt} saltado(s)"
-                           + (f" ({', '.join(saltados)})" if saltados else "") + f", {len(hall)} hallazgo(s) (evidence/revision.json)")
+                           + (f" ({', '.join(saltados)})" if saltados else "") + f", {len(hall)} hallazgo(s) (evidence/revision.json)"
+                           + (f"; revisor independiente ({ri.get('modelo')}): {ri.get('n_hallazgos')} hallazgo(s)" if ri else ""))
     _, tf = rutas(root)
     escribir_json_atomico(tf, c)
     print(f"revisión cerrada sobre {hu}: {n_rev} revisado(s), {n_salt} saltado(s), {len(hall)} hallazgo(s) ({nuevos} nuevo(s) en el contrato)")
@@ -3092,7 +3298,7 @@ DISPARO_CONF = os.path.join(ROMPELO_HOME, "config", "disparo.json")
 DISPARO_LOCAL = os.path.join(ROMPELO_HOME, "config", "disparo.local.json")  # sin versionar: por_repo de esta máquina
 DISPAROS = ("entrega", "turno")
 ENTREGA_DEFECTO = [
-    r"(^|[;&|(]\s*)git\s+(-C\s+\S+\s+)?(commit|push|merge)\b", r"(^|[;&|(]\s*)gh\s+pr\s+(create|merge)\b",
+    r"(^|[;&|(]\s*)git\s+(-C\s+\S+\s+)?(commit|push|merge)(?![\w-])", r"(^|[;&|(]\s*)gh\s+pr\s+(create|merge)\b",
     r"\bwrangler\s+(deploy|publish|pages\s+deploy|versions\s+upload)\b", r"scripts?/desplegar", r"(^|[;&|(]\s*)(bash|sh)\s+\S*deploy",
     r"\b(pnpm|npm|yarn)\s+(run\s+)?(deploy|publish|release)\b", r"\bcargo\s+publish\b", r"docker\s+compose\s+up\b",
     r"\bsystemctl\s+(restart|reload)\b", r"\bkubectl\s+apply\b", r"\bterraform\s+apply\b", r"\bfly\s+deploy\b",
@@ -3154,18 +3360,549 @@ def tramos_de(cmd):
     """Un comando de shell partido en tramos: por `&&`, `||`, `;`, `|`, salto de línea, paréntesis y COMILLAS.
     Las comillas parten a propósito: `bash -c 'git commit …'`, `eval "git push"` o `xargs sh -c "…"` llevan el
     comando que entrega dentro de una cadena, y hasta el 17-09-2026 pasaban sin mirar (el patrón exigía un
-    separador de shell delante). El precio es un falso positivo cuando el texto solo se cita (un grep de
-    «git commit», un mensaje de commit que lo nombra): la puerta deniega y lo dice; fail-closed."""
+    separador de shell delante). Desde el 23-12-2026 solo se le da lo que puede llegar a ejecutarse
+    (`partes_ejecutables`): un lector que cita la entrega (un grep de «gh pr merge») ya no llega aquí."""
     return [x.strip() for x in SEPARADORES_TRAMO.split(cmd or "") if x and x.strip()]
 
 
-def tramo_que_entrega(cmd, conf):
-    """El primer tramo del comando que entrega (merge, push a main, deploy… según config), o None. Se juzga tramo a
-    tramo: un `--dry-run` solo exime al tramo que lo lleva (`git push --dry-run && git push` entrega)."""
-    for tramo in tramos_de(cmd):
+# ── qué parte de un comando puede llegar a ejecutarse (23-12-2026) ───────────────────────────────────────────────────
+# Medido sobre 30 días de uso real (839 transcripciones, 23-11 → 23-12-2026): 48 de las 75 denegaciones de la puerta
+# (64 %) fueron texto CITADO, no entregas: `grep -n 'gh pr merge' docs/`, `sed -n '1,40p' scripts/desplegar.sh`, un
+# `cat <<EOF` que escribía un documento. Cada una costó un turno y enseñó a leer el deny como ruido.
+#
+# La puerta solo deja de mirar cuando ENTIENDE LA ORDEN ENTERA, y solo entiende una cosa: una orden que LEE. Cada frase
+# de shell (hasta `;`, `&&`, `||`, `&` o salto de línea) tiene que ser, tramo a tramo de su tubería, una de dos cosas:
+# un lector que no ejecuta lo que recibe (INERTES y las formas de solo lectura de git, gh, sed, rg, sort, find y
+# rompelo), o un `gh` que no solo lee (su frase se mira). Y NINGÚN tramo puede escribir en un fichero. En cuanto
+# aparece cualquier otra cosa (un programa que no se conoce, un intérprete, una palabra de shell como `{`, `if` o
+# `exec`, un paréntesis suelto, una asignación, una sustitución que no es de solo lectura, una expansión que no es
+# `$NOMBRE`, una variable de entorno delante de un lector, unas comillas o un heredoc que no se dejan leer, una
+# redirección a un fichero) se mira la orden ENTERA, como antes del 23-12: lo que un lector imprime, escribe o guarda
+# puede acabar en lo que no se entiende (`{ echo '…'; } | ssh host bash`, `echo '…' > x.sh; bash x.sh`, `X='…'; $X`,
+# `printf '[core]…' >> .git/config; git status`).
+# Es una lista de lo que se entiende, no de lo que es peligroso. Las versiones más anchas de este mismo día dejaban
+# escapar entregas, y cada cosa de más que entendían se midió sobre el mes antes de quitarla:
+# · enumerar lo peligroso: el revisor independiente le encontró siete entregas que pasaban;
+# · entender python, node y las órdenes que escriben (hacía falta saber qué código no lanza nada y qué programa carga
+#   lo que otro escribió): libraba 12 órdenes más (77 frente a 65);
+# · entender las asignaciones (`X=…`): libraba 2 (65 frente a 63), y con ellas una orden de solo lectores arma por
+#   piezas (`A='a[$'; B='(orden)]'; E="$A$B"`) un valor que bash EJECUTA al calcular: `${S:$E}`, `test -v "$E"`,
+#   `OPTIND=$E` o, en bash 5, `RANDOM=$E`. (Sin ellas queda `$_`, el último argumento de la orden anterior, que
+#   también arma valores: por eso tampoco se entiende ninguna expansión que calcule.)
+# · entender `test`: no libraba ninguna (63 con él y sin él), y en bash ≥ 4.3 `test -v 'a[…]'` EVALÚA el índice aunque
+#   venga entre comillas simples, con la sustitución escrita en dos trozos (`'a[$''(orden)]'`) o con el nombre `_`.
+# · entender `printf`: en zsh evalúa como aritmética el argumento de un formato numérico (`%d`, `%x`, `%f`, un ancho
+#   con `*`), y ese cálculo EJECUTA lo que lleve el índice de un parámetro que exista, aunque venga entre comillas
+#   simples (`printf '%d' 'path[$(orden)]'`); `printf -v` asigna, y en bash evalúa el índice del nombre. Los demás
+#   lectores que el shell trae dentro (`echo`, `cd`, `pwd`, `true`, `:`) no evalúan lo que reciben.
+# · un índice tras una expansión sencilla (`$HOME['$(orden)']`, `$@[…]`, `$#HOME[…]`): zsh lo calcula, y ejecuta la
+#   sustitución aunque venga entre comillas simples. En bash es texto.
+# Si todo se entiende, se miran solo las frases que llevan un `gh` que no solo lee (`gh pr merge 5` es una).
+#
+# Lo que la puerta no ve, ni antes ni ahora: un guion escrito con otra herramienta y lanzado después, en otra orden,
+# por su nombre; y una entrega escrita de forma que el patrón no la reconoce.
+INERTES = frozenset("grep egrep fgrep cat head tail wc ls stat file cut uniq tr nl diff cmp jq echo "
+                    "true false : basename dirname realpath shasum sha256sum md5 md5sum column cd pwd "
+                    "date sleep which ps pgrep du df id whoami hostname uname seq rev tac "
+                    "comm paste fold expr dig".split())
+# `mkdir`, `touch`, `mktemp` y `chmod` no están: no leen, y un fichero con nombre elegido (`touch -- -exec`) es una
+# opción en cuanto otro tramo lo recoge con un comodín.
+# `gh` cuando no solo lee (`gh pr merge`, `gh pr comment`, una extensión, `gh codespace ssh`): habla con GitHub, y lo
+# que pueda hacer está en su frase, que se mira entera con sus heredocs. Es el único programa que no es lector y no
+# obliga a mirar toda la orden; medido, `rm`, `cp`, `mv`, `ln`, `curl` y `pbcopy` a su lado no libraban nada.
+# Variables que delante de un lector no le hacen lanzar nada. Cualquier otra puede (GIT_EXTERNAL_DIFF, GH_PAGER, PAGER).
+ENTORNO_NEUTRO = frozenset("LC_ALL LANG LANGUAGE LC_CTYPE LC_COLLATE LC_MESSAGES LC_NUMERIC LC_TIME TZ NO_COLOR COLUMNS LINES".split())
+GIT_INERTES = frozenset("log show diff grep status blame ls-files ls-tree cat-file rev-parse rev-list describe shortlog merge-base "
+                        "for-each-ref show-ref name-rev diff-tree check-ignore count-objects fetch ls-remote".split())
+# Solo lo que LEE. `gh pr create|comment|edit|ready` escriben en GitHub y un repo puede tenerlos como entrega (lo eran
+# hasta el 28-10-2026): no son lectores, aunque su cuerpo cite una entrega.
+GH_INERTES = {"pr": frozenset("view list checks diff status".split()), "run": frozenset("view list watch".split()),
+              "issue": frozenset("view list status".split()), "repo": frozenset(["view"]), "auth": frozenset(["status"])}
+GH_API_ESCRIBE = re.compile(r"-[^-]*[XfF]|--(?:method|field|raw-field|input)")  # también agrupadas y pegadas: `-iXPOST`
+ROMPELO_INERTES = frozenset("revisar afirmar hallazgo status doctor base nivel init".split())
+# Dos cosas más que hacen que una orden de lectores NO se entienda (cada una, con órdenes que la puerta de antes
+# denegaba y que sin esto pasaban, en la batería):
+# · un lector CONDICIONAL (lo es según sus argumentos) con algo que el shell expande en su tramo: una variable, una
+#   sustitución, unas llaves o un comodín. La opción que lo vuelve ejecutor puede salir de ahí (`git fetch $OPT="$X"`,
+#   `find . {-exec,sh,-c,'…',\;}`, `find . -e* …` con un fichero que se llame `-exec`);
+# · que un tramo ESCRIBA en un fichero: lo escrito puede ser lo que otro cargue y ejecute (la configuración y los
+#   ganchos de git, un programa con nombre de lector puesto delante en el PATH).
+CONDICIONALES = frozenset("rg sed sort find git gh rompelo".split())
+REDIRIGE_FUERA = re.compile(r">>?\|?\s*(&?[^\s;|&<>]*)")
+# Las únicas expansiones que se entienden: `$NOMBRE`, `${NOMBRE}` y las posicionales o especiales (`$1`, `$@`, `$?`).
+# Cualquier otra calcula, asigna o ejecuta: en bash `${S:$E}`, `${a[E]}` y `$[E]` evalúan E como aritmética, y un
+# `a[$(orden)]` dentro de E se ejecuta; `${X::=…}` asigna (y una asignación no se entiende); `$=X` y `$~X` de zsh
+# parten o expanden el valor.
+EXPANSION_SIMPLE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])\}|[0-9@*#?$!-])")
+RUTAS_DEL_SISTEMA = ("/usr/bin/", "/bin/", "/usr/local/bin/", "/opt/homebrew/bin/")
+# Lo que ejecuta una orden al expandirse en el cuerpo de un heredoc: `$(…)`, comillas invertidas, `<(…)`, `>(…)` y
+# `=(…)` de zsh. En una frase, la `$(…)` la lee `_frases` (con sus propias comillas, `_fin_sustitucion`) y solo se
+# entiende la que solo lee; unas comillas invertidas o un paréntesis suelto hacen que se mire todo; `${ orden; }`,
+# `${(e)X}` de zsh y `${X@P}` de bash caen con las demás expansiones que no son simples (`_calcula`).
+SUSTITUCION = re.compile(r"\$\(|`|[<>=]\(")
+ABRE_HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2(?=[\s;|&<>)]|$)")
+REDIRIGE_SOLO = re.compile(r"\d*(?:>>?|>\||<|<>|<<<|&>>?)")  # el operador suelto: su destino es la palabra siguiente
+REDIRIGE_PEGADO = re.compile(r"\d*(?:[<>]|&>)")  # `2>/dev/null`, `>f`, `<<EOF`, `2>&1`
+_DIR_SED = r"(?:\d+|\$|/(?:[^/\\\n]|\\.)*/)"  # dirección de sed: línea, última, o /expresión/
+SOLO_IMPRIME_LINEAS = re.compile(rf"\s*(?:{_DIR_SED}(?:\s*,\s*\+?{_DIR_SED})?)?\s*[p=]\s*(?:;\s*(?:{_DIR_SED}(?:\s*,\s*\+?{_DIR_SED})?)?\s*[p=]\s*)*")
+# `sed 's/a/b/g'`: UNA sustitución, con las banderas que no hacen nada más (`e` ejecuta el resultado y `w` escribe)
+SOLO_SUSTITUYE = re.compile(r"\s*s([/|,#@:%!])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gIip0-9]*\s*")
+# Lo que puede ir delante de una orden sin que deje de ejecutarse. Hasta el 23-12-2026 la puerta no veía
+# `for n in 1 2; do gh pr merge $n; done`, `CI=1 gh pr merge 5`, `time bash scripts/deploy.sh`, `2>/dev/null gh pr merge 5` ni `/opt/homebrew/bin/gh pr merge`:
+# los patrones exigen la orden al principio del tramo.
+PREFIJO = re.compile(r"""\s*(?:
+      (?:do|then|else|elif|if|while|until|!|\{|time|command|exec|builtin|nohup|rtk|coproc|noglob|nocorrect)\s+
+    | [A-Za-z_][A-Za-z0-9_]*=\S*\s+
+    | \d*(?:>>?|<)\s*[^\s<>]+\s+
+    | sudo(?:\s+-\S+)*\s+
+    | env(?:\s+(?:-\S+|[A-Za-z_][A-Za-z0-9_]*=\S*))*\s+
+    | (?:nice|timeout|xargs)(?:\s+(?:-\S+|\d+\w?|\{\}))*\s+
+    )""", re.X)
+RUTA_DEL_PROGRAMA = re.compile(r"\S*/(?=[A-Za-z0-9_.+-]+(?:\s|$))")
+
+
+def _fin_sustitucion(cmd, i):
+    """Dónde se cierra la `$(…)` que empieza en i (el índice de su `)`), o -1 si no se entiende. Dentro de una
+    sustitución las comillas empiezan de cero, aunque ella vaya entre comillas dobles: `"$(echo "'")"` es UNA palabra, y
+    quien lea sus comillas como las de fuera parte la orden por donde no es (el `;` de detrás deja de verse). No se
+    entiende la que no se cierra ni la que lleva dentro otra expansión (`${S:$E}` calcula), unas comillas invertidas,
+    un paréntesis (otra sustitución, un subshell, un calificador de glob de zsh: `*(e:'orden':)` ejecuta), un salto de
+    línea o un `#`: en el cuerpo de un heredoc y en un comentario una comilla no abre nada y un `)` no cierra nada,
+    y leídos de otra forma la sustitución «acaba» donde no acaba (lo de detrás se ejecuta sin que se mire)."""
+    q, j, n = None, i + 2, len(cmd)
+    while j < n:
+        ch = cmd[j]
+        if ch in "$`(\n#":
+            return -1
+        if ch == "\\" and q != "'":
+            j += 2
+            continue
+        if ch in "'\"" and q in (None, ch):
+            q = None if q else ch
+        elif ch == ")" and not q:
+            return j
+        j += 1
+    return -1
+
+
+def _frases(cmd):
+    """El comando partido en frases de shell (`;`, `&&`, `||`, `&` y salto de línea, fuera de comillas), cada una como
+    [texto, [(cuerpo de heredoc, literal)], [lo de dentro de cada `$(…)`]]: literal = el delimitador va entre comillas
+    (`<<'EOF'`) y el cuerpo no se expande; sin comillas, un `$(…)` o unas comillas invertidas dentro del cuerpo SE
+    EJECUTAN. En el texto, cada `$(…)` viva (fuera de comillas simples) queda cambiada por una marca, y lo que llevaba
+    dentro va aparte: quien llama comprueba que solo lee. Los comentarios (`# …`) se quitan: no se ejecutan; una barra
+    invertida y un salto de línea, también (el shell los quita: `-ex\\<salto>ec` es `-exec`). None si no se puede leer
+    con seguridad: comillas sin cerrar, una `$(…)` que no se entiende (`_fin_sustitucion`), un `<<` que no es un heredoc
+    de delimitador sencillo (`<<EOF-1` acabaría en otra línea de la que aquí se cree) o un heredoc que se expande con
+    una línea acabada en `\\` (la une con la siguiente, y esa puede ser la del final). Quien llama mira entonces el
+    comando entero."""
+    frases, buf, pend, sust = [], [], [], []
+    i, n, q = 0, len(cmd), None
+    esc = -1  # dónde está el último carácter escapado con `\`: es texto, no un espacio ni un operador
+
+    def cierra():
+        frases.append(["".join(buf), [], sust[:]])
+        del buf[:], sust[:]
+
+    while i < n:
+        ch = cmd[i]
+        if ch == "$" and q != "'" and cmd.startswith("$(", i):  # un `\$` no llega aquí: la barra se lo lleva
+            j = _fin_sustitucion(cmd, i)
+            if j < 0:
+                return None
+            sust.append(cmd[i + 2:j])
+            buf.append("\ue000")
+            i = j + 1
+            continue
+        if q:
+            if ch == "\\" and q == '"' and i + 1 < n:
+                if cmd[i + 1] != "\n":  # barra y salto de línea: el shell quita los dos, también entre comillas dobles
+                    buf.append(cmd[i:i + 2])
+                i += 2
+                continue
+            if ch == q:
+                q = None
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            if cmd[i + 1] != "\n":
+                buf.append(cmd[i:i + 2])
+            esc = i + 1
+            i += 2
+            continue
+        if ch in "'\"":
+            q = ch
+            buf.append(ch)
+            i += 1
+            continue
+        # Un `#` empieza un comentario donde empieza una palabra: al principio de la frase o tras un espacio. Se mira lo
+        # último que QUEDA en la frase, no lo último escrito: una barra y un salto de línea desaparecen (`x \<salto># …`
+        # es `x # …`, un comentario, y quien lo lea como texto abre con sus comillas lo que no está abierto; `a\<salto>#b`
+        # es la palabra `a#b`), y un espacio escapado (`a\ #b`) es texto.
+        # (Unas comillas `$'…'` o un `${x/ #/y}` se leen mal aquí, y no importa: son expansiones que no se entienden
+        # y `_calcula` manda mirar la orden entera.)
+        if ch == "#" and (not buf or buf[-1] in (" ", "\t")):
+            j = cmd.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if cmd.startswith("<<<", i):  # here-string: entero, para que su segundo `<` no parezca el principio de un heredoc
+            buf.append("<<<")
+            i += 3
+            continue
+        if cmd.startswith("<<", i):
+            m = ABRE_HEREDOC.match(cmd, i)
+            if not m:
+                return None
+            # el cuerpo es de la frase que se está escribiendo; con `<<-` la línea del final puede llevar tabuladores delante
+            pend.append((m.group(3), len(frases), bool(m.group(2)), bool(m.group(1))))
+            buf.append(m.group(0))
+            i = m.end()
+            continue
+        if ch == "\n":
+            cierra()
+            i += 1
+            for delim, de, literal, tabs in pend:
+                # La línea del final es el delimitador y nada más (un espacio detrás, o un tabulador delante sin `<<-`,
+                # y para el shell el cuerpo sigue): leerla de otra forma deja órdenes fuera de la vista.
+                fin = re.compile(("^\\t*" if tabs else "^") + re.escape(delim) + "$", re.M).search(cmd, i)
+                cuerpo = cmd[i:fin.start()] if fin else cmd[i:]
+                if not literal and re.search(r"\\$", cuerpo, re.M):
+                    return None
+                frases[de][1].append((cuerpo, literal))
+                i = fin.end() if fin else n
+            pend = []
+            continue
+        if ch == ";" or cmd.startswith("&&", i) or cmd.startswith("||", i):
+            cierra()
+            i += 1 if ch == ";" else 2
+            continue
+        # `>&2` y `|&` no parten la frase; `\>&` y `\|&` sí: el `>` escapado es texto y el `&` lanza lo que sigue
+        if ch == "&" and not (i > 0 and cmd[i - 1] in "<>|" and esc != i - 1) and not cmd.startswith("&>", i):
+            cierra()
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    if q:
+        return None
+    cierra()
+    return frases
+
+
+def _sin_comillas(texto):
+    """El texto con lo entrecomillado borrado, para buscar operadores de shell sin confundirlos con datos."""
+    out, q, i, n = [], None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if q:
+            if ch == "\\" and q == '"' and i + 1 < n:
+                i += 2
+                continue
+            if ch == q:
+                q = None
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch in "'\"":
+            q = ch
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _invertidas_vivas(texto, heredoc=False):
+    """Lo que va entre comillas invertidas y SE EJECUTA: en una frase, las que no están dentro de comillas simples; en el
+    cuerpo de un heredoc que se expande, todas. Dentro de comillas simples son texto (el `código` de un mensaje)."""
+    out, q, i, n = [], None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if ch == "\\" and q != "'" and i + 1 < n:
+            i += 2
+            continue
+        if not heredoc and ch in "'\"" and q in (None, ch):
+            q = None if q else ch
+        elif ch == "`" and q != "'":
+            j = i + 1
+            while j < n and texto[j] != "`":
+                j += 2 if texto[j] == "\\" else 1
+            out.append(texto[i + 1:j])
+            i = j
+        i += 1
+    return out
+
+
+def _tuberia(texto):
+    """Los tramos de la tubería de una frase (partida por `|` fuera de comillas)."""
+    partes, buf, q, i, n = [], [], None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if q:
+            if ch == "\\" and q == '"' and i + 1 < n:
+                buf.append(texto[i:i + 2])
+                i += 2
+                continue
+            if ch == q:
+                q = None
+        elif ch == "\\" and i + 1 < n:
+            buf.append(texto[i:i + 2])
+            i += 2
+            continue
+        elif ch in "'\"":
+            q = ch
+        elif ch == "|":
+            partes.append("".join(buf))
+            buf = []
+            i += 2 if texto.startswith("|&", i) else 1
+            continue
+        buf.append(ch)
+        i += 1
+    partes.append("".join(buf))
+    return partes
+
+
+def _orden(parte):
+    """(programa, argumentos, variables puestas delante) de un tramo de tubería: `FOO=1 cmd a` → (cmd, [a], [FOO]).
+    ("", [], nombres) si solo hay asignaciones, o nada; (None, [], []) si no se puede leer."""
+    try:
+        t = shlex.split(parte, posix=True)
+    except ValueError:
+        return None, [], []
+    nombres = []
+    while t and re.match(r"[A-Za-z_][A-Za-z0-9_]*\+?=", t[0]):
+        nombres.append(re.match(r"[A-Za-z_][A-Za-z0-9_]*", t[0]).group(0))
+        t = t[1:]
+    return (t[0], t[1:], nombres) if t else ("", [], nombres)
+
+
+def _sin_redirecciones(a):
+    """Los argumentos sin las redirecciones (`> f`, `2>/dev/null`, `<<EOF`): no son ni opciones ni ficheros del programa."""
+    out, salta = [], False
+    for x in a:
+        if salta:
+            salta = False
+        elif REDIRIGE_SOLO.fullmatch(x):
+            salta = True
+        elif not REDIRIGE_PEGADO.match(x):
+            out.append(x)
+    return out
+
+
+def _solo_lee(contenido):
+    """¿Lo de dentro de una `$(…)` solo lee? Cada tramo, un lector demostrable que no escribe en un fichero."""
+    fr = _frases(contenido)
+    return fr is not None and all(_clase(p) == "inerte" and not _escribe(p) for t, _c, _s in fr if t.strip() for p in _tuberia(t))
+
+
+def _inerte(w, a):
+    """¿Este programa, con estos argumentos, es un lector que no ejecuta nada de lo que recibe? Solo los que se pueden
+    demostrar; el resto, no."""
+    if "/" in w:
+        if not w.startswith(RUTAS_DEL_SISTEMA) or ".." in w.split("/"):
+            return False  # ./grep, scripts/cat o /usr/bin/../../tmp/cat pueden ser cualquier cosa
+        w = os.path.basename(w)
+    if w in INERTES:
+        return True
+    if w == "rg":  # `--pre` y `--hostname-bin` lanzan el programa que se les diga
+        return not any(x.startswith(("--pre", "--hostname-bin")) for x in a)
+    if w == "sed":  # solo dos formas: la que imprime líneas (`sed -n '10,40p' f`) y una sustitución (`sed 's/a/b/' f`)
+        opciones = [x for x in a if x.startswith("-")]
+        guion = next((x for x in a if not x.startswith("-")), "")
+        if not guion or not all(re.fullmatch(r"-[nEr]+", x) for x in opciones):
+            return False  # -i, -f, -e… no se entienden
+        return bool(SOLO_SUSTITUYE.fullmatch(guion)) or (any("n" in x for x in opciones) and bool(SOLO_IMPRIME_LINEAS.fullmatch(guion)))
+    if w == "sort":  # `--compress-program` lanza el programa que se le diga
+        return not any(x.startswith("--co") for x in a)  # también abreviada: `--compress-prog`, `--comp`
+    if w == "find":  # `-exec` y `-ok` lanzan una orden por cada fichero
+        return not any(x in ("-exec", "-execdir", "-ok", "-okdir") for x in a)
+    if w == "git":
+        while len(a) > 1 and a[0] in ("-C", "--git-dir", "--work-tree"):
+            a = a[2:]
+        while a and a[0] in ("--no-pager", "-P"):
+            a = a[1:]
+        # `git grep -O<orden>` abre con esa orden los ficheros que casan; `--upload-pack` es la orden que fetch lanza
+        # (git acepta las opciones largas abreviadas); y un remoto `ayudante::dirección` lanza `git-remote-ayudante`
+        # Las opciones cortas se agrupan: `git grep -nO<orden>` es `-n -O<orden>`.
+        return bool(a) and a[0] in GIT_INERTES and not any(re.match(r"-[^-]*O", x) or x.startswith(("--op", "--upl", "--exe")) or "::" in x for x in a[1:])
+    if w == "gh":
+        if a and a[0] == "api":  # sin método ni campos es un GET
+            return not any(GH_API_ESCRIBE.match(x) for x in a)
+        if a and a[0] in GH_INERTES:
+            return len(a) > 1 and a[1] in GH_INERTES[a[0]]
+        return False
+    if w == "rompelo":
+        return bool(a) and a[0] in ROMPELO_INERTES
+    return False
+
+
+def _expande(parte):
+    """¿Va el shell a cambiar lo que se lee en este tramo antes de pasárselo al programa? El valor de una variable o la
+    salida de una sustitución (fuera de comillas simples); unas llaves con coma o
+    con `..` (`{-exec,sh}`; `@{u}` y `HEAD^{tree}` no se expanden); o un comodín (`*`, `?`, `[`), que se convierte en
+    los nombres de fichero que haya."""
+    q, i, n, llaves = None, 0, len(parte), 0
+    while i < n:
+        ch = parte[i]
+        if ch == "\\" and q != "'" and i + 1 < n:
+            i += 2
+            continue
+        if ch in "'\"" and q in (None, ch):
+            q = None if q else ch
+        elif q != "'" and (ch == "\ue000" or EXPANSION_SIMPLE.match(parte, i)):
+            return True
+        elif q is None:
+            if ch in "*?[":
+                return True
+            if ch == "{":
+                llaves += 1
+            elif ch == "}" and llaves:
+                llaves -= 1
+            elif llaves and (ch == "," or parte.startswith("..", i)):
+                return True
+        i += 1
+    return False
+
+
+def _calcula(texto, heredoc=False):
+    """¿Hay en el texto una expansión que no es de las simples (EXPANSION_SIMPLE), o una simple con un índice detrás
+    (`$HOME[…]`: zsh lo calcula)? Un `$` ante un espacio, ante unas comillas dobles o al final es un `$` y nada más.
+    En el cuerpo de un heredoc las comillas no protegen."""
+    q, i, n = None, 0, len(texto)
+    while i < n:
+        ch = texto[i]
+        if ch == "\\" and q != "'" and i + 1 < n:
+            i += 2
+            continue
+        if not heredoc and ch in "'\"" and q in (None, ch):
+            q = None if q else ch
+        elif ch == "$" and q != "'":
+            m = EXPANSION_SIMPLE.match(texto, i)
+            if m:
+                # zsh calcula el índice de `$NOMBRE[índice]`, también entre comillas simples; y `$#NOMBRE[índice]` (la
+                # longitud) es lo mismo: `$#` solo se entiende suelto
+                if texto.startswith("[", m.end()):
+                    return True
+                if m.group(0) == "$#" and texto[m.end():m.end() + 1] not in ("", " ", "\t", "\n", '"', "'"):
+                    return True
+                i = m.end()
+                continue
+            sig = texto[i + 1:i + 2]
+            if sig and not sig.isspace() and sig != '"':
+                return True
+        i += 1
+    return False
+
+
+def _escribe(parte):
+    """¿Este tramo deja algo escrito en un fichero? Una redirección de salida, pegada o no (`x>>f`), que no va a
+    /dev/null ni a otro descriptor; o una opción de un lector que escribe (`sort -o`, `git … --output`, `find
+    -fprintf`, `uniq entrada salida`)."""
+    w, a, _nombres = _orden(parte)
+    w, arg = os.path.basename(w or ""), _sin_redirecciones(a)
+    if ((w == "sort" and any(x.startswith("--o") or re.match(r"-[^-]*o", x) for x in arg))  # también `-uo salida`
+            or (w == "git" and any(x.startswith("--output") for x in arg))
+            or (w == "find" and any(x.startswith("-fprint") or x == "-fls" for x in arg))
+            # el segundo nombre de uniq es donde escribe, y puede salir de una variable, unas llaves o un comodín
+            or (w == "uniq" and (len([x for x in arg if not x.startswith("-") or x == "-"]) > 1 or _expande(parte)))):
+        return True
+    return any(m.group(1) != "/dev/null" and not re.fullmatch(r"&(?:\d+|-)", m.group(1))
+               for m in REDIRIGE_FUERA.finditer(_sin_comillas(parte)))
+
+
+def _clase(parte):
+    """Qué es un tramo de tubería para la puerta: 'inerte' (lector demostrable), 'se_mira' (un `gh` que no solo lee:
+    su frase se mira) o 'desconocido' (lo demás: se mira TODO)."""
+    w, a, nombres = _orden(parte)
+    if not w:
+        return "desconocido"  # nada que leer, o solo asignaciones (`X=…`): no se entienden (ver arriba)
+    if _inerte(w, a):
+        if not all(x in ENTORNO_NEUTRO for x in nombres):
+            return "desconocido"  # una variable de entorno delante puede hacer que un lector lance algo
+        if os.path.basename(w) not in CONDICIONALES or not _expande(parte):
+            return "inerte"
+        # un lector condicional con una variable dentro ya no se puede demostrar: la opción puede venir en ella
+    # Con algo que el shell expande, lo que gh haga puede venir de una frase que no se mira (`X='…'; gh codespace ssh -- "$X"`).
+    return "se_mira" if w == "gh" and not _expande(parte) else "desconocido"
+
+
+def _como_las_recibe(tramos):
+    """Cada tramo con las comillas y las barras quitadas, que es como el programa recibe sus palabras: `'git' push
+    origin main`, `\\gh pr merge 5` y `gh 'pr' merge 5` son `git push origin main` y `gh pr merge 5`. Los patrones
+    miran el texto escrito; sin esto, unas comillas en la orden bastan para que no la reconozcan. Una palabra con
+    espacios dentro sigue siendo UNA palabra (`git -C "/tmp/mi repo" push`): sus blancos se escriben `_`."""
+    return [" ".join(re.sub(r"\s", "_", x) for x in [w] + a) for w, a, _nombres in map(_orden, tramos) if w]
+
+
+def partes_ejecutables(cmd):
+    """Los trozos del comando donde hay que buscar una entrega. El comando entero, salvo que se entienda entero y no
+    escriba nada (ver arriba): entonces, solo las frases que llevan un `gh` que no solo lee (`gh pr merge 5`), con sus
+    heredocs."""
+    cmd = cmd or ""
+    frases = _frases(cmd)
+    if frases is None:
+        # No se puede leer (un heredoc sin cerrar, unas comillas sin pareja): no se sabe qué es comilla y qué es cuerpo
+        # de un heredoc, así que toda comilla invertida cuenta como viva.
+        return [cmd] + _invertidas_vivas(cmd, heredoc=True)
+    # Entero quiere decir también lo que va entre comillas invertidas vivas: los patrones piden la orden al principio
+    # de un tramo, y una invertida no parte tramos (dentro de comillas simples es texto y no se saca).
+    entero = [cmd] + [x for t, cs, _s in frases for x in _invertidas_vivas(t) + [y for c, lit in cs if not lit for y in _invertidas_vivas(c, heredoc=True)]]
+    entero += _como_las_recibe([p for t, _cs, _s in frases for p in _tuberia(t)])
+    out = []
+    for limpio, cuerpos, sust in frases:
+        if not limpio.strip() and not cuerpos:
+            continue
+        # Lo que ejecuta al expandirse y no se entiende: unas comillas invertidas, un paréntesis suelto (subshell,
+        # función, `<(…)`, `=(…)` y calificadores de glob de zsh), una `$(…)` que no solo lee, una expansión que
+        # calcula; y `cat <<EOF` con un `$(…)` dentro: el cuerpo se expande, o sea, se ejecuta.
+        if ("`" in limpio or "(" in _sin_comillas(limpio) or not all(_solo_lee(x) for x in sust) or _calcula(limpio)
+                or any(SUSTITUCION.search(c) or _calcula(c, True) for c, literal in cuerpos if not literal)):
+            return entero
+        tramos = _tuberia(limpio)
+        clases = [_clase(p) for p in tramos]
+        # Algo que no se conoce, o algo que escribe: lo escrito puede ser lo que otro cargue y ejecute.
+        if "desconocido" in clases or any(_escribe(p) for p in tramos):
+            return entero
+        if "se_mira" in clases:
+            out.append(limpio.replace("\ue000", "_S_"))
+            out.extend(_como_las_recibe([p for p, c in zip(tramos, clases) if c == "se_mira"]))
+            out.extend(c for c, _literal in cuerpos)
+    return out
+
+
+def tramo_en_texto(texto, conf):
+    """El primer tramo de un texto que casa con un patrón de entrega, o None. Se juzga tramo a tramo: un `--dry-run`
+    solo exime al tramo que lo lleva (`git push --dry-run && git push` entrega)."""
+    for tramo in tramos_de(texto):
         if "--dry-run" in tramo:
             continue
-        if any(p.search(tramo) for p in conf["entrega"]):
+        if any(p.search(f) for f in formas_del_tramo(tramo) for p in conf["entrega"]):
+            return tramo
+    return None
+
+
+def formas_del_tramo(tramo):
+    """El tramo tal cual y, si lleva algo delante de la orden (palabra de shell, variable, `env`, `time`, `sudo`, la
+    ruta del programa), también sin ello: `do gh pr merge 5` y `/opt/homebrew/bin/gh pr merge 5` entregan igual."""
+    t = tramo
+    for _vez in range(8):
+        m = PREFIJO.match(t)
+        if not m:
+            break
+        t = t[m.end():]
+    t = RUTA_DEL_PROGRAMA.sub("", t, count=1) if RUTA_DEL_PROGRAMA.match(t) else t
+    return [tramo] if t == tramo else [tramo, t]
+
+
+def tramo_que_entrega(cmd, conf):
+    """El primer tramo del comando que entrega (merge, push a main, deploy… según config), o None. Solo se busca en
+    lo que puede llegar a ejecutarse (`partes_ejecutables`): un texto que nombra la entrega no la hace."""
+    for parte in partes_ejecutables(cmd):
+        tramo = tramo_en_texto(parte, conf)
+        if tramo:
             return tramo
     return None
 
@@ -3446,6 +4183,7 @@ USO = {
                "rompelo revisar --revisado <ruta>...  marca ficheros como revisados (después de leer su diff de verdad)\n"
                "rompelo revisar --saltado --motivo TXT <ruta>...\n"
                "rompelo revisar --hallazgo ID --path P [--linea N] [--categoria C] [--severidad S] --texto TXT\n"
+               "rompelo revisar --independiente [--modelo M]   un revisor en contexto nuevo (claude -p, solo lectura) apunta sus hallazgos como RI-n\n"
                "rompelo revisar --cerrar              exige cobertura completa sobre la misma huella y pasa los hallazgos al contrato",
     "hallazgo": "rompelo hallazgo                                   lista los hallazgos del contrato y qué les falta\n"
                 "rompelo hallazgo ID confirmado --regresion <check del registro | prueba cambiada en el diff>\n"

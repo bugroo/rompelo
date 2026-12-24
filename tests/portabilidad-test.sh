@@ -47,4 +47,11 @@ for k in 'python' 'ROMPELO_HOME' 'registro' 'allowlist' 'estado' 'git ' 'hooks';
 printf '%s' "$out" | grep -q 'solo-aqui\|1 check' && ok "doctor dice qué registro eligió y cuántos checks tiene" || bad "doctor registro" "$out"
 [ "$(ls "$ROMPELO_HOME/state/repos/" | grep -c '\.json$')" = 2 ] && ok "doctor no escribe estado" || bad "doctor escribió"
 
+echo "── fuentes Python sin avisos al compilar: un escape inválido en un texto calla hasta Python 3.11 y desde 3.12 sale por stderr en cada arranque, que es lo que leen los ganchos"
+for f in "$ROMPELO" "$RAIZ"/bin/*.py "$RAIZ"/tests/*.py "$RAIZ"/checks/*.py; do
+  [ -f "$f" ] || continue
+  out="$(python3 -W error -c 'import pathlib, sys; f = sys.argv[1]; compile(pathlib.Path(f).read_text(encoding="utf-8"), f, "exec")' "$f" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$out" ] && ok "compila sin avisos: $(basename "$f")" || bad "aviso o error al compilar $(basename "$f") (rc=$rc)" "$(printf '%s' "$out" | tail -2)"
+done
+
 rm -rf "$T"; resumen

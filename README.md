@@ -111,9 +111,13 @@ Patterns for "delivers" and "asks to finish" live in the same file. [Details](do
 - Every finding as `confirmado` (+ regression), `rechazado` (+ reason; for security, bug, concurrency, memory,
   compat and data findings also `comprobado`: what was run or read that refutes it) or `aceptado` (+ note).
 - At observation level 2, a real second pass: `rompelo revisar` opens a manifest with every changed file,
-  its diff, the rules (`ocr delegate rule` when [open-code-review](https://github.com/alibaba/open-code-review)
-  is installed, no LLM call) and the criterion; `rompelo revisar --cerrar` requires every file reviewed or
-  skipped with a reason on the current fingerprint and moves the findings into the contract.
+  its diff, where the house rules live (the `CLAUDE.md` / `AGENTS.md` above the changed files) and the
+  criterion; `rompelo revisar --cerrar` requires every file reviewed or skipped with a reason on the current
+  fingerprint and moves the findings into the contract. Optional second pair of eyes:
+  `rompelo revisar --independiente` runs a read-only reviewer in a fresh context (`claude -p`, pinned model,
+  restricted mode, only Read/Grep/Glob exist, no shell, no network) and records its findings as `RI-n`; they need a
+  disposition like any other finding.
+  It complements the checks and the crossing, it never replaces them.
 - Every claim about the outside world as `verificado` (source + quote), `derivado` or `no_verificado`.
 - Nothing changed outside `scope_paths`; with `--prueba`, a test in the diff.
 - The observer raises the rigor on its own (second pass, crossing by profile, level-3 checks with

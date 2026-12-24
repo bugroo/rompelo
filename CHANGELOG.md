@@ -5,6 +5,94 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **23-12-2026 · lo que el CI en Linux vio y macOS no: dos escapes inválidos en un comentario.** Un docstring de
+  `bin/rompelo` llevaba `\<` y una barra invertida suelta. Python 3.9 calla (el aviso está oculto); desde 3.12 es un
+  `SyntaxWarning` que sale por stderr en cada arranque, y las baterías leen stderr junto a la respuesta del gancho: en
+  el CI la batería del gate dio 122 fallos y 136 invocaciones rotas sobre el mismo árbol que en macOS salía en verde.
+  Arreglado, y `tests/portabilidad-test.sh` compila cada fuente Python del repo con los avisos convertidos en error
+  (visto en rojo con Python 3.9 antes del arreglo; el compilador solo avisa del primer escape de cada cadena, así que
+  al arreglar uno apareció el siguiente). De paso: `tests/cruce-hooks-entrega.sh` sigue a `config/disparo.json` (desde
+  el 28-10 esperaba un deny para `git commit` y salía «junta ROTA», también contra `main`) y dice qué vio; los dos guiones
+  de mutaciones tienen control positivo (`control-positivo.py mutaciones-puerta|mutaciones-revisor`: una mutación que
+  deja el fuente sin compilar no cuenta como vista); y las tres baterías que pasan o rozan los 900 s con la máquina
+  cargada (`rompelo.tests`, `rompelo.observe-tests`, `rompelo.puerta-citas-tests`) llevan su plazo en el registro.
+  Y `rompelo init` rechaza un argumento que no conoce, como ya hacía `check`: `init --base REF` se descartaba en
+  silencio y el contrato salía con la base por defecto, no con la pedida. La base se elige con `--base-head` o,
+  después, con `rompelo base --mover`.
+
+- **23-12-2026 · `rompelo revisar --independiente`: un par de ojos que no escribió el cambio; fuera `ocr.review`.** Un
+  revisor en contexto nuevo (`claude -p`, modelo fijado, modo restringido, solo existen Read/Grep/Glob, sin Bash ni
+  red, diff en un fichero temporal fuera del repo) apunta sus hallazgos en el manifiesto como `RI-n`; al cerrar pasan
+  al contrato con `origen:
+  independiente` y necesitan disposición. No marca ficheros como revisados y, si no puede mirar, sale 2 sin tocar
+  nada. Es opcional: medido sobre tres cambios reales que pasaron la puerta y se arreglaron después, no nombró ninguno
+  de sus 4 defectos (dos corridas) y dio 6 hallazgos distintos (4 confirmados); complementa los checks y el cruce, no
+  los sustituye (tabla en `docs/disparo.md` §6). Se retiran el check `ocr.review`, su envoltorio, sus dos baterías y
+  `docs/OCR.md` (binario de un tercero y clave de API aparte; sin configuración desde el 13-11 y sin ningún contrato
+  que lo pidiera), y el manifiesto deja de llamar a `ocr delegate rule`: ahora nombra los `CLAUDE.md` / `AGENTS.md`
+  que hay por encima de los ficheros cambiados. Si el repo vive bajo una carpeta que el revisor tiene negada
+  (`~/Documents`, `~/.config`…) sale 2 y lo dice: no podría abrir el árbol. Cruzado con el CLI de verdad antes de
+  salir: la primera versión pasaba las herramientas en `--allowedTools`, que solo quita la pregunta, y cargaba los
+  ajustes del proyecto; la sesión arrancaba con 20 herramientas, ejecutaba los ganchos del repo revisado y leía fuera
+  de él. Ahora las fija `--tools` y la sesión va en `--restricted` (`tests/cruce-revisor.sh`, con su control). Y el
+  manifiesto se relee al volver el revisor: lo marcado mientras miraba no se pierde y uno ya cerrado no se reabre.
+  Un `.env` con seguimiento que cambie en la tarea va sin diff: lo que tiene negado leer tampoco le llega por ahí.
+  Batería `tests/revisar-independiente-test.sh`, 57 casos con un revisor doble, vista en rojo regla a regla
+  (`tests/revisar-independiente-mutaciones.py`, 37 mutaciones); 3 mutaciones más para las reglas de la casa.
+
+- **23-12-2026 · la puerta ya no confunde citar una entrega con hacerla, y ve las que llevan algo delante.** Medido
+  sobre 30 días de uso real (839 transcripciones): 48 de las 75 denegaciones (64 %) eran texto citado (`grep 'gh pr
+  merge'`, `sed -n` sobre el guion de despliegue, un heredoc con el relevo). Ahora la puerta deja de mirar una orden
+  solo cuando la ENTIENDE ENTERA, y solo entiende una cosa: una orden que LEE (`partes_ejecutables`). Cada tramo de
+  cada frase tiene que ser un lector que no ejecuta lo que recibe (grep, cat, `sed -n '…p'` o una sustitución, `git
+  log|show|diff|fetch`, `gh pr view`…) o un `gh` que no solo lee (su frase sí se mira); y ningún tramo puede escribir
+  en un fichero. En cuanto aparece cualquier otra cosa (un programa que no conoce, un intérprete, `{`, `if`, un
+  paréntesis, una asignación, una sustitución que no es de solo lectura, una expansión que no sea `$NOMBRE` o
+  `${NOMBRE}`, una variable de entorno delante de un lector, una redirección a un fichero) se mira la orden entera,
+  comillas incluidas, como antes. Tampoco se entiende un lector que lo es según sus argumentos (`git`, `find`, `sed`,
+  `sort`, `rg`, `gh`) con algo que el shell expande en su tramo (una variable, unas llaves, un comodín). Es una lista
+  de lo que se entiende, no de lo que es peligroso, y salió en siete vueltas el mismo día; lo que cada una entendía de
+  más se midió sobre el mes antes de quitarlo. La primera enumeraba lo peligroso y `revisar --independiente`, corrido
+  sobre este cambio, le encontró siete entregas que se escapaban. La segunda entendía también python, node y las
+  órdenes que escriben (12 órdenes más, 77 frente a 65) y el revisor le encontró más. La tercera (lectores,
+  asignaciones y `gh`), releída, dejaba pasar formas de zsh (`$=X`), opciones cortas agrupadas (`git grep -nO<orden>`,
+  `gh api -iXPOST`) y un `touch -- -exec` recogido por un comodín. La cuarta seguía entendiendo las asignaciones (2
+  órdenes más, 65 frente a 63), y con ellas una orden de solo lectores arma por piezas un valor que bash ejecuta al
+  calcular (`${S:$E}`, `test -v "$E"`, `printf -v`, `OPTIND=$E`; comprobado ejecutándolo en bash 3.2, bash 5.2 y zsh
+  5.9). La quinta las quitó. La sexta salió de otra corrida del revisor y de releer el lector de shell de la propia
+  puerta: `test` deja de entenderse (en bash ≥ 4.3 `test -v 'a[…]'` evalúa el índice aunque venga entre comillas
+  simples; no libraba ninguna orden) y cada `$(…)` se lee con SUS comillas, porque leída con las de fuera la orden se
+  partía por donde no era (`echo "$(echo "'")"; gh pr merge 5; …` era «una sola frase»): no se entiende la sustitución
+  que lleva otra expansión, un paréntesis, un salto de línea o un `#` (en el cuerpo de un heredoc y en un comentario
+  una comilla no abre nada), y un `#` tras una barra y un salto de línea es un comentario si lo que queda delante es
+  un espacio. La séptima, de la corrida siguiente del revisor, es de zsh: `printf` deja de entenderse (zsh evalúa como
+  aritmética el argumento de un formato numérico, y ese cálculo ejecuta lo que lleve el índice de un parámetro que
+  exista, aunque venga entre comillas simples: `printf '%d' 'path[$(orden)]'`) y tampoco se entiende una expansión
+  sencilla con un índice detrás (`$HOME['$(orden)']`, `$#HOME[…]`). En sentido contrario, se cierra un hueco: `for …
+  do gh pr merge`, `CI=1 gh pr merge`, `time|env|command|nohup|xargs|coproc|rtk …`, una redirección delante y
+  `/ruta/al/gh pr merge` pasaban sin mirar porque los patrones exigen la orden al principio del tramo. Y se cierra
+  otro: unas comillas o una barra en la orden bastaban para que el patrón no la reconociera (`git -C "$D/r" push
+  origin main`, una orden real del mes, de prueba; `'git' push origin main`, `\gh pr merge 5`, `gh 'pr' merge 5`); ahora cada
+  tramo se mira también como lo recibe el programa, con las comillas y las barras quitadas. `git
+  merge-base|merge-tree` ya no cuentan como `merge` en los patrones por defecto. Reproducido contra 128.599 órdenes
+  reales: de las 458 que la puerta juzgaba, 66 dejan de juzgarse (ninguna entrega) y **0 entregas dejan de verse**;
+  otras 8 que no se juzgaban pasan a juzgarse y ninguna es una entrega de verdad (3 ejecutadas que casan con un
+  patrón: una subida de prueba con la ruta de `-C` entre comillas y, dos veces, un guion de solo lectura cuyo nombre
+  casa con `…deploy`, con una variable delante; y 5 citas en órdenes que ya se miraban enteras). De las 48 citas denegadas en su día, 21
+  ya no se denegarían (las otras 27 van en órdenes que escriben o que llevan algo que la puerta no entiende: un
+  heredoc de python, `bash -c`, `ssh`, un bucle, un `printf`). Y contrastada con los shells de
+  verdad: 28.819 órdenes generadas que la puerta anterior denegaba y esta deja pasar, ejecutadas en zsh 5.9, bash 3.2
+  y bash 5.3 dentro de un cajón con un `gh` falso; ninguna lo llama con `pr merge` (el mismo contraste sobre la sexta
+  vuelta encuentra 416, todas en zsh, y sobre la versión de antes de la sexta, 5 en 9.965). Dos baterías:
+  `tests/puerta-citas-test.py` (352 órdenes, 697 casos con las dos configuraciones, por el gancho real) y
+  `tests/puerta-citas-mutaciones.py` (105 mutaciones, una por regla: a cada una tiene que verla algún caso, y una
+  regla cuyo texto cambia sin su mutación también falla). Detalle y límites: `docs/disparo.md`.
+
+- **23-12-2026 · un check rojo deja su salida a mano.** La evidencia nunca lleva la salida (puede traer un secreto) y
+  `check` tampoco la imprime; hasta hoy un rojo obligaba a repetir el comando a mano para saber qué falló. Ahora la
+  cola (400 líneas) queda en `state/salidas/<repo>/<id>.log`, modo 600, fuera del repo y de la evidencia, y `check` dice
+  dónde. Batería `tests/salida-roja-test.sh`, 9 casos, vista en rojo con 2 mutaciones.
+
 - **16-11-2026 · cada repo dice dónde están sus pruebas.** `.rompelo/pruebas.json` (`{"pruebas_glob": [...]}`,
   versionado) se suma a las rutas de prueba de siempre; antes había que escribir `pruebas_glob` a mano en cada contrato
   de claveon-admin, cuyas pruebas de pantalla son `scripts/qa/ui/*-e2e.mjs`. Sin fichero, exactamente lo de antes;

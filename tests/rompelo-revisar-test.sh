@@ -49,10 +49,10 @@ espera_bloqueo "nivel 2 sin manifiesto: bloquea pidiendo rompelo revisar" n2 'ro
 out="$(hook_stop claude n2 "$R")"; printf '%s' "$out" | grep -q 'Siguiente: rompelo revisar' && ok "Siguiente: empieza por rompelo revisar" || bad "Siguiente sin revisar" "$out"
 out="$("$ROMPELO" revisar --cerrar 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 'no hay manifiesto' && ok "--cerrar sin manifiesto: error claro" || bad "--cerrar sin manifiesto (rc=$rc)" "$out"
-out="$(PATH=/usr/bin:/bin "$ROMPELO" revisar 2>&1)"; rc=$?   # PATH sin ocr: el caso «sin ocr» no depende de lo que tenga instalado la máquina
+out="$("$ROMPELO" revisar 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'src/a.txt' && printf '%s' "$out" | grep -q 'src/nuevo.txt' && printf '%s' "$out" | grep -q 'huella v2:' && ok "revisar lista los ficheros cambiados y la huella" || bad "revisar (rc=$rc)" "$out"
 printf '%s' "$out" | grep -q 'nuevo .*src/nuevo.txt' && printf '%s' "$out" | grep -q 'modificado .*src/a.txt' && ok "distingue nuevo de modificado" || bad "tipos" "$out"
-printf '%s' "$out" | grep -q 'ocr no está en PATH' && ok "sin ocr: lo dice y remite a las reglas de la casa" || bad "sin ocr" "$out"
+printf '%s' "$out" | grep -q 'no hay CLAUDE.md ni AGENTS.md' && ok "repo sin reglas de la casa: lo dice" || bad "sin reglas" "$out"
 printf '%s' "$out" | grep -q 'criterio' && ok "imprime el criterio" || bad "criterio" "$out"
 python3 - "$MAN" <<'PY' && ok "el manifiesto esqueleto tiene los 2 ficheros con estado vacío y cerrada=false" || bad "esqueleto"
 import json,sys;rv=json.load(open(sys.argv[1]));f={x['path']:x['estado'] for x in rv['ficheros']}
@@ -117,19 +117,15 @@ manifiesto 'hallazgos=[]'; "$ROMPELO" revisar --cerrar >/dev/null && "$ROMPELO" 
 espera_paso "arreglado: silencio" n5
 out="$("$ROMPELO" revisar sobrante 2>&1)"; rc=$?; [ "$rc" -ne 0 ] && ok "argumento suelto: error" || bad "argumento suelto pasó" "$out"
 
-echo "── ocr en PATH: las reglas salen de ocr delegate rule (sin LLM)"
-cat > "$T/bin/ocr" <<'EOF'
-#!/bin/bash
-[ "$1" = delegate ] && [ "$2" = rule ] && printf '%s' '{"schema_version":"1","groups":[{"group_id":1,"source":"global","pattern":"**/*.txt","files":["src/a.txt","src/nuevo.txt"],"rule":"REGLA-FALSA: no dejes a2"}]}' && exit 0
-exit 1
-EOF
-chmod +x "$T/bin/ocr"
+echo "── reglas de la casa: los CLAUDE.md / AGENTS.md por encima de lo cambiado, y solo esos"
 echo a5 > src/a.txt
-out="$(PATH="$T/bin:$PATH" "$ROMPELO" revisar 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'REGLA-FALSA' && printf '%s' "$out" | grep -q 'reglas (global: \*\*/\*.txt) para: src/a.txt, src/nuevo.txt' && ok "reglas agrupadas de ocr delegate en el manifiesto" || bad "ocr delegate (rc=$rc)" "$out"
-printf '#!/bin/bash\nexit 1\n' > "$T/bin/ocr"
-out="$(PATH="$T/bin:$PATH" "$ROMPELO" revisar 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'ocr delegate rule no respondió' && ok "ocr roto: lo dice y sigue (nunca bloquea el manifiesto)" || bad "ocr roto (rc=$rc)" "$out"
+mkdir -p "$T/casa/src/dentro" "$T/casa/otra"
+( cd "$T/casa" && git init -q && git config user.email t@t && git config user.name t
+  echo raiz > CLAUDE.md; echo sub > src/AGENTS.md; echo ajena > otra/CLAUDE.md; echo x > src/dentro/x.txt; echo y > otra/y.txt
+  git add -A && git commit -qm base && echo x2 > src/dentro/x.txt && "$ROMPELO" init --id C1 --check ok >/dev/null )
+out="$(cd "$T/casa" && "$ROMPELO" revisar 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -qx '  CLAUDE.md' && printf '%s' "$out" | grep -qx '  src/AGENTS.md' && ok "nombra las reglas de la raíz y las de la carpeta del fichero cambiado" || bad "reglas de la casa (rc=$rc)" "$out"
+printf '%s' "$out" | grep -q 'otra/CLAUDE.md' && bad "nombra las reglas de una carpeta que el cambio no toca" "$out" || ok "no nombra las de una carpeta que el cambio no toca"
 
 echo "── modo texto (config) y modo inválido"
 rm -f "$MAN"; git checkout -q -- src/a.txt

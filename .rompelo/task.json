@@ -1,55 +1,140 @@
 {
   "schema": 1,
-  "id": "PRUEBAS-POR-REPO",
+  "id": "MEJORAS-2026-12-CI",
   "estado": "cerrada",
-  "base": "49c73223a8dcb7f5be159c0c7bcf9521c438b056",
-  "descripcion": ".rompelo/pruebas.json: cada repo declara dónde viven sus pruebas",
+  "base": "1f7e51abaa239556c8f2bb134d710febf23752eb",
+  "descripcion": "Lo que vio el CI en Linux: dos escapes invalidos en un docstring; prueba que compila los fuentes sin avisos; cruce de ganchos al dia; control positivo de los guiones de mutaciones; plazos de las baterias largas",
   "scope_paths": [
     "bin/rompelo",
-    "checks/registry.json",
-    "docs/disparo.md",
+    "tests/**",
+    "checks/**",
     "CHANGELOG.md",
-    "tests/rompelo-pruebas-repo-test.sh"
+    "docs/disparo.md"
   ],
   "checks": [
     "rompelo.tests",
-    "rompelo.revisar-tests",
+    "rompelo.observe-tests",
     "rompelo.disparo-tests",
     "rompelo.obliga-tests",
+    "rompelo.revisar-tests",
+    "rompelo.puerta-citas-tests",
+    "rompelo.salida-roja-tests",
+    "rompelo.revisar-independiente-tests",
+    "rompelo.instrumento-tests",
     "rompelo.portabilidad-tests",
+    "rompelo.init-base-tests",
     "rompelo.pruebas-repo-tests",
-    "rompelo.init-base-tests"
+    "rompelo.sin-var-pegada"
   ],
-  "toca_junta": false,
+  "toca_junta": true,
   "exige_prueba_en_diff": true,
-  "hallazgos": [],
+  "hallazgos": [
+    {
+      "id": "CI-1",
+      "texto": "init descarta en silencio un argumento que no conoce: `init --base REF` crea el contrato con la base por defecto y no con la pedida. Visto al abrir este mismo contrato.",
+      "path": "bin/rompelo",
+      "linea": 1372,
+      "categoria": "bug",
+      "severidad": "medium",
+      "disposicion": "confirmado",
+      "regresion": "rompelo.init-base-tests"
+    },
+    {
+      "id": "CI-2",
+      "texto": "Del revisor independiente (segunda pasada): el comentario de _mutacion_rota decia que el guion de revisar no cabe en los 900 s de correr, y este mismo cambio sube ese plazo a 2700 s.",
+      "path": "tests/control-positivo.py",
+      "linea": 322,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Arreglado en el diff: el control llama a correr() y el comentario dice lo medido (244 s). Es un comentario: no hay comprobacion automatica que lo vigile."
+    },
+    {
+      "id": "CI-3",
+      "texto": "Del revisor independiente (segunda pasada): la tabla de baterias dice 19 casos de portabilidad y el cambio la deja en 29. Al cotejar el resto de la tabla con lo que imprime cada bateria: stop 262 por 285, observador 113 por 136, revisar 32 por 42.",
+      "path": "docs/disparo.md",
+      "linea": 383,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Arregladas las cuatro cifras con lo que imprime cada bateria hoy (29, 285, 136, 42). Siguen siendo cifras a mano: ninguna comprobacion las compara con las baterias, y volveran a quedarse viejas si alguien anade casos sin tocar la tabla."
+    },
+    {
+      "id": "CI-4",
+      "texto": "El comentario y el registro de cambios decian que nadie corria este guion desde el 28-10: es una inferencia, no una medida.",
+      "path": "tests/cruce-hooks-entrega.sh",
+      "linea": 10,
+      "categoria": "documentation",
+      "severidad": "low",
+      "disposicion": "aceptado",
+      "nota": "Quitada la frase del comentario y del registro de cambios; queda solo lo medido (el guion fallaba tambien contra main). Prosa: sin comprobacion automatica."
+    }
+  ],
   "_ayuda": "No se edita a mano: `rompelo hallazgo <id> confirmado|rechazado|aceptado …`, `rompelo afirmar …`, `rompelo revisar --revisado|--saltado|--hallazgo …`. Lo concede código, no el modelo.",
-  "segunda_pasada": "revisión con manifiesto sobre v2:10db8ee1343162d0: 5 revisado(s), 0 saltado(s), 0 hallazgo(s) (evidence/revision.json)",
+  "base_movida": [
+    {
+      "de": "a76bd76db275b96bb95c19bdb49cb20288929dd1",
+      "a": "1f7e51abaa239556c8f2bb134d710febf23752eb",
+      "fecha": "2026-12-23T21:52:49+00:00",
+      "motivo": "Los commits hasta 1f7e51a son del contrato MEJORAS-2026-12, cerrado en verde en ese commit; este contrato cubre solo lo que vino despues del primer CI",
+      "commits": 3,
+      "rutas_absorbidas": [
+        ".github/workflows/ci.yml",
+        ".gitignore",
+        "CHANGELOG.md",
+        "README.md",
+        "adapters/skill/SKILL.md",
+        "bin/rompelo",
+        "checks/ocr-control-positivo.py",
+        "checks/ocr-review.py",
+        "checks/registry.json",
+        "config/obliga.json",
+        "docs/OCR.md",
+        "docs/disparo.md",
+        "tests/control-positivo.py",
+        "tests/cruce-ocr.sh",
+        "tests/cruce-revisor.sh",
+        "tests/ocr-review-test.sh",
+        "tests/puerta-citas-casos.json",
+        "tests/puerta-citas-mutaciones.py",
+        "tests/puerta-citas-test.py",
+        "tests/revisar-independiente-mutaciones.py",
+        "tests/revisar-independiente-test.sh",
+        "tests/rompelo-revisar-test.sh",
+        "tests/salida-roja-test.sh"
+      ]
+    }
+  ],
+  "segunda_pasada": "revisión con manifiesto sobre v2:1ffd0057d7822edc: 8 revisado(s), 0 saltado(s), 4 hallazgo(s) (evidence/revision.json); revisor independiente (sonnet): 0 hallazgo(s)",
   "obligaciones_efectivas": {
-    "nivel": 2,
-    "nivel_desde": "2026-09-16T13:21:10+00:00",
-    "perfiles": [
-      "auth",
-      "junta",
-      "secretos"
-    ],
+    "nivel": 0,
+    "nivel_desde": null,
+    "perfiles": [],
     "permisos": [],
     "checks": [
       "rompelo.tests",
-      "rompelo.revisar-tests",
+      "rompelo.observe-tests",
       "rompelo.disparo-tests",
       "rompelo.obliga-tests",
+      "rompelo.revisar-tests",
+      "rompelo.puerta-citas-tests",
+      "rompelo.salida-roja-tests",
+      "rompelo.revisar-independiente-tests",
+      "rompelo.instrumento-tests",
       "rompelo.portabilidad-tests",
-      "rompelo.pruebas-repo-tests",
       "rompelo.init-base-tests",
-      "rompelo.observe-tests"
+      "rompelo.pruebas-repo-tests",
+      "rompelo.sin-var-pegada",
+      "rompelo.puerta-mutaciones-tests",
+      "rompelo.revisar-independiente-mutaciones"
     ],
     "toca_junta": true,
     "toca_exterior": false,
     "exige_prueba_en_diff": true,
     "obliga": {
-      "rompelo.observe-tests": "obliga: bin/rompelo"
+      "rompelo.puerta-mutaciones-tests": "obliga: bin/rompelo",
+      "rompelo.revisar-independiente-mutaciones": "obliga: bin/rompelo"
     },
-    "fecha": "2026-11-16T10:18:03+00:00"
+    "fecha": "2026-12-23T23:56:28+00:00"
   }
 }
