@@ -224,6 +224,22 @@
    "incidents/**"
   ]
  },
+ "rompelo.contrato-conflicto-tests": {
+  "argv": [
+   "bash",
+   "tests/rompelo-contrato-conflicto-test.sh"
+  ],
+  "cwd": "rompelo",
+  "min_lineas": 10,
+  "triestado": true,
+  "descripcion": "el contrato en conflicto de git: status y el gancho de parada lo dicen con su salida (una vez), y `rompelo contrato --mio` deja el de la rama, byte a byte, y lo marca resuelto; en un rebase toma el otro lado y en un git am no; dice qué contrato descarta; no inventa si la rama no traía contrato; vista en rojo con 20 mutaciones (24-12-2026)",
+  "no_afecta": [
+   "docs/**",
+   "*.md",
+   "corpus/**",
+   "incidents/**"
+  ]
+ },
  "rompelo.revisar-tests": {
   "argv": [
    "bash",

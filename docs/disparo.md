@@ -349,6 +349,28 @@ común de HEAD con el upstream (`@{upstream}`, si no `origin/main`, `origin/mast
 sin upstream, a HEAD como antes. Y sin REF **nunca** se absorben rutas del `scope_paths` (eso es absorber el trabajo
 de la tarea): se niega y dice qué REF dar; `--mover HEAD` explícito sí lo hace, a propósito.
 
+### 7c. El contrato en conflicto de git: `rompelo contrato --mio` (24-12-2026)
+
+El contrato viaja en la rama. Si dos ramas lo abren y lo commitean, al traer una a la otra git deja las dos versiones
+dentro de `.rompelo/task.json`. Medido en un repositorio real sobre 14 días: 17 de las 27 fusiones con conflicto eran
+de ese fichero. Hasta hoy `status`, `check` y el gancho de parada contestaban con el error crudo de JSON; ahora dicen
+que el contrato está en conflicto y nombran la salida:
+
+```
+rompelo contrato --mio     # deja el contrato de ESTA rama y lo marca resuelto (git add de ese fichero)
+```
+
+Saca del índice la versión de esta rama (en una fusión, la etapa 2; en un rebase, la 3, porque ahí git reproduce
+los commits de la rama sobre la otra), comprueba que es un contrato y la escribe con los mismos bytes. No termina la
+fusión ni toca otra ruta. No hay `--suyo`: el contrato de la otra rama es el de su tarea, no de esta (y si era otra versión de esta misma,
+la orden lo avisa y dice cómo verla). En un `git am` de un parche ajeno lo propio sigue siendo la etapa 2. Fail-closed: si
+esta rama no traía contrato, si lo que traía no lo es, o si el fichero lleva marcas pero git ya no lo tiene por
+conflicto, no escribe nada y manda abrir uno nuevo con `rompelo init --force`. Después, si lo traído mete rutas
+ajenas en el diff, `rompelo base --mover` (§7).
+
+Lo que **no** arregla: que el conflicto ocurra. Para eso el contrato tendría que dejar de compartir nombre de fichero
+entre ramas (uno por contrato), y entonces hay que decidir cuál es el vigente en la rama principal; queda sin hacer.
+
 ## 8. `rompelo check`: vigente y compartido (29-10-2026)
 
 El 28-10-2026, en un worktree de ClaveON, `rompelo init` estrenó `claveon_b2c-umland.test` (mismo `pnpm test` que

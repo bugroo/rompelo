@@ -5,6 +5,24 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **24-12-2026 · el contrato en conflicto de git: rompelo lo reconoce y `rompelo contrato --mio` lo resuelve.** El
+  contrato viaja en la rama; dos ramas que lo abren y lo commitean chocan al juntarse y git deja las dos versiones
+  dentro de `.rompelo/task.json`. Medido en un repositorio real con `git merge-tree` sobre los dos padres de cada
+  fusión de 14 días: 144 fusiones, 27 con conflicto, 17 de ellas en ese fichero (15 solo en él). Con el fichero así,
+  `status`, `check` y el gancho de parada contestaban «Expecting property name enclosed in double quotes: line 3
+  column 1»: ni decían que era una fusión ni qué hacer, y el turno quedaba bloqueado con ese texto. Ahora dicen que
+  el contrato está en conflicto y nombran la salida (el gancho, una vez y no dos). `rompelo contrato --mio` saca del
+  índice la versión de esta rama (en un rebase, el otro lado), comprueba que es un contrato, la escribe con los
+  mismos bytes y hace `git add` de ese fichero; no termina la fusión ni toca otra ruta. El de la otra rama es el
+  contrato de su tarea, no de esta, por eso no hay `--suyo`; la orden dice cuál descarta, y si era otra versión de
+  esta misma tarea lo avisa y dice cómo verla. Un rebase por parches (`--apply`) cuenta como rebase; un `git am` de un
+  parche ajeno, no. La puerta de entrega (PreToolUse) sigue denegando y también lo dice una sola vez. Si la rama no
+  traía contrato, o lo que traía no lo es, no inventa ni escribe nada y manda abrir uno nuevo. Un JSON roto sin marcas
+  de conflicto se sigue diciendo como antes. `tests/rompelo-contrato-conflicto-test.sh`
+  (`rompelo.contrato-conflicto-tests`), 38 casos, vista en rojo con veinte mutaciones; la batería queda entre las
+  que obliga tocar `bin/rompelo`. No cambia dónde vive el contrato: que deje de chocar (un fichero por contrato)
+  cambia cómo se elige el contrato vigente y queda para cuando lo pidan quienes despliegan con él.
+
 - **23-12-2026 · lo que el CI en Linux vio y macOS no: dos escapes inválidos en un comentario.** Un docstring de
   `bin/rompelo` llevaba `\<` y una barra invertida suelta. Python 3.9 calla (el aviso está oculto); desde 3.12 es un
   `SyntaxWarning` que sale por stderr en cada arranque, y las baterías leen stderr junto a la respuesta del gancho: en

@@ -1,0 +1,15 @@
+id: INC-2026-0053
+titulo: "El contrato en conflicto de git salía como un error crudo de JSON y bloqueaba el turno sin decir la salida"
+fecha: 2026-12-24
+fuente: "medido el 24-12-2026 en un repositorio real con `git merge-tree` sobre los dos padres de cada fusión de 14 días: 144 fusiones, 27 con conflicto, 17 de ellas en `.rompelo/task.json` (15 solo en ese fichero); reproducido en un repositorio desechable: dos ramas abren contrato y lo commitean y, al traer una a la otra, `AA .rompelo/task.json`"
+tipo: ambito
+evidencia_verde: "ninguna, y ese era el problema: el fallo hacía ruido pero el ruido no decía nada. `rompelo status`, `rompelo check` y el gancho de parada contestaban «Expecting property name enclosed in double quotes: line 3 column 1», y el turno quedaba bloqueado con ese texto"
+lo_que_faltaba: "que la herramienta reconociera las marcas de conflicto, dijera que es una fusión y diera una salida que no fuese editar el fichero a mano o un `git checkout --ours` (que muchos agentes tienen vetado). El contrato de la otra rama es el de su tarea, no de esta: la respuesta casi nunca cambia"
+gate: contrato-en-conflicto
+gate_descripcion: "`leer_contrato` reconoce las marcas y nombra `rompelo contrato --mio`, que saca del índice la versión de esta rama (etapa 2; en un rebase, la 3), comprueba que es un contrato, la escribe byte a byte y hace `git add` de ese fichero; el gancho de parada lo dice una vez"
+existe_hoy: "sí"
+spike_cubre: "no"
+regresion: "tests/rompelo-contrato-conflicto-test.sh (38 casos, vista en rojo con veinte mutaciones)"
+clase: C
+senal_al_stop: "sí, pero ilegible: el bloqueo era legítimo (no hay contrato que leer) y su texto no decía ni qué pasaba ni qué hacer"
+disparador: "dos ramas que abren contrato y lo commitean; una trae a la otra"
