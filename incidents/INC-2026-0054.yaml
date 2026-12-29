@@ -1,0 +1,15 @@
+id: INC-2026-0054
+titulo: "Una fusión hecha desde una copia de trabajo sin `init` pasó sin que la puerta dijera nada"
+fecha: 2026-12-29
+fuente: "uso real, 29-12-2026: `gh pr merge` lanzado desde un `git worktree` nuevo de un repo alistado; un rato después, el mismo tipo de orden desde la carpeta principal sí se denegó"
+tipo: ambito
+evidencia_verde: "ninguna de rompelo: silencio. El CI del repositorio y su regla de rama sí estaban en verde y se exigieron"
+lo_que_faltaba: "que una copia de trabajo de un repo alistado contara como alistada; y que se juzgara la carpeta donde se ejecuta la entrega (`cd repo && …`, `git -C repo …`), no solo la de la sesión"
+gate: copia-de-trabajo-alistada
+gate_descripcion: "`repo_principal` lee `.git` y `commondir` sin lanzar git; `alistado` acepta la copia si lo está su repo; `raiz_de_la_entrega` sigue un `cd` literal o un `git -C` solo hacia un repo alistado, y si no, juzga el de la sesión"
+existe_hoy: "sí"
+spike_cubre: "sí"
+regresion: "tests/rompelo-disparo-test.sh «copias de trabajo y carpeta de la entrega»: 9 de los 16 casos fallan con el binario anterior"
+clase: C
+senal_al_stop: "ninguna"
+disparador: "orden de entrega cuya carpeta es una copia de trabajo de un repo alistado que no está en la allowlist"

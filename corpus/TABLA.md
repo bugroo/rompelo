@@ -1,6 +1,6 @@
 # Corpus de fallos reales · tabla generada
 
-Generado desde `incidents/` (52 incidentes). No editar a mano: `python3 bin/rompelo-corpus.py`. «Declarada» es una etiqueta del YAML; «demostrada» exige un campo `regresion` con la prueba que lo caza.
+Generado desde `incidents/` (53 incidentes). No editar a mano: `python3 bin/rompelo-corpus.py`. «Declarada» es una etiqueta del YAML; «demostrada» exige un campo `regresion` con la prueba que lo caza.
 
 ## Lo que decide
 
@@ -8,11 +8,11 @@ Clases: **S** señal disponible al Stop · **T** en el momento de la herramienta
 
 | Pregunta | Recuento |
 |---|---|
-| Reparto por clase | **A**: 2 · **C**: 7 · **I**: 28 · **M**: 3 · **R**: 2 · **S**: 6 · **T**: 4 (de 52) |
+| Reparto por clase | **A**: 2 · **C**: 8 · **I**: 28 · **M**: 3 · **R**: 2 · **S**: 6 · **T**: 4 (de 53) |
 | Cobertura DECLARADA del Stop gate sobre la clase S (`spike_cubre: sí`, anotado a mano) | **5 de 6** |
-| Cobertura declarada sobre TODOS (no es la métrica, se deja por honestidad) | sí: 14 · parcial: 8 · no: 30 |
-| Cobertura DEMOSTRADA (incidentes con `regresion` que nombra una prueba reproducible) | **13 de 52** |
-| ¿Cuántos tienen ya un control hoy? | sí: 21 · parcial: 11 · **no: 20** |
+| Cobertura declarada sobre TODOS (no es la métrica, se deja por honestidad) | sí: 15 · parcial: 8 · no: 30 |
+| Cobertura DEMOSTRADA (incidentes con `regresion` que nombra una prueba reproducible) | **14 de 53** |
+| ¿Cuántos tienen ya un control hoy? | sí: 22 · parcial: 11 · **no: 20** |
 
 ## Por tipo de gate que lo habría cazado
 
@@ -40,10 +40,11 @@ Clases: **S** señal disponible al Stop · **T** en el momento de la herramienta
 | `check-sin-repetir` | 1 (0050) | sí |
 | `cruce-sin-argv` | 1 (0051) | sí |
 | `contrato-en-conflicto` | 1 (0053) | sí |
+| `copia-de-trabajo-alistada` | 1 (0054) | sí |
 
 ## Qué lo habría visto (observación + gate)
 
-Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin disparador ni gate: **7 de 52** (0006, 0007, 0009, 0010, 0015, 0026, 0037): clases R, T y A, que viven fuera del cierre de una tarea.
+Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin disparador ni gate: **7 de 53** (0006, 0007, 0009, 0010, 0015, 0026, 0037): clases R, T y A, que viven fuera del cierre de una tarea.
 
 | Id | Clase | Disparador |
 |---|---|---|
@@ -99,6 +100,7 @@ Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin dispara
 | 0050 | C | dos ids del contrato efectivo con el mismo argv y cwd; evidencia verde con la huella actual al lanzar check |
 | 0051 | T | un cruce con `bash -c` y una variable de entorno expandida en el argumento |
 | 0053 | C | dos ramas que abren contrato y lo commitean; una trae a la otra |
+| 0054 | C | orden de entrega cuya carpeta es una copia de trabajo de un repo alistado que no está en la allowlist |
 
 ## Los incidentes
 
@@ -156,6 +158,7 @@ Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin dispara
 | 0050 | 2026-10-28 | C | ninguna: todo verde, solo más lento | `check-sin-repetir` | sí | sí |
 | 0051 | 2026-09-18 | T | ninguna | `cruce-sin-argv` | sí | sí |
 | 0053 | 2026-12-24 | C | sí, pero ilegible: el bloqueo era legítimo (no hay contrato que leer) y su texto no decía ni qué pasaba ni qué hacer | `contrato-en-conflicto` | sí | no |
+| 0054 | 2026-12-29 | C | ninguna | `copia-de-trabajo-alistada` | sí | sí |
 
 ## Títulos
 
@@ -211,3 +214,4 @@ Anotado en cada incidente (`disparador`, docs/observacion.md §9.3). Sin dispara
 - **0050** · En un worktree, `rompelo init` estrenó ids gemelos y la suite de seis minutos corrió dos veces por check (`sesión de ClaveON del 28-10-2026 (worktree ClaveON_B2C-umland): evidencia de despliegue-preise-widerruf-rediseno con claveon.test (196,6 s, por obliga) y claveon_b2c-umland.test (161 s, del contrato), ambos `pnpm test`; José: «roba demasiado tiempo»`)
 - **0051** · `rompelo cruce` reimprimía el argv entero: un token del vault expandido en el comando salió al chat (`ClaveON, 18-09-2026 (docs/PROBLEMAS.md N96.14): `rompelo cruce -- bash -c "curl -H 'X-Api-Token: $T' …"` respondió «cruce OK: bash -c curl -H 'X-Api-Token: yICe…'»; hubo que rotar el token admin de Invoice Ninja`)
 - **0053** · El contrato en conflicto de git salía como un error crudo de JSON y bloqueaba el turno sin decir la salida (`medido el 24-12-2026 en un repositorio real con `git merge-tree` sobre los dos padres de cada fusión de 14 días: 144 fusiones, 27 con conflicto, 17 de ellas en `.rompelo/task.json` (15 solo en ese fichero); reproducido en un repositorio desechable: dos ramas abren contrato y lo commitean y, al traer una a la otra, `AA .rompelo/task.json``)
+- **0054** · Una fusión hecha desde una copia de trabajo sin `init` pasó sin que la puerta dijera nada (`uso real, 29-12-2026: `gh pr merge` lanzado desde un `git worktree` nuevo de un repo alistado; un rato después, el mismo tipo de orden desde la carpeta principal sí se denegó`)

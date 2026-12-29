@@ -196,6 +196,35 @@ printf '{' > "$ROMPELO_HOME/config/disparo.json"
 espera_bloqueo "config corrupta: fail-closed" t6 "disparo"
 rm -f "$ROMPELO_HOME/config/disparo.json"
 
+echo "── copias de trabajo y carpeta de la entrega (INC-2026-0054)"
+"$ROMPELO" init --force --id C1 --check ko >/dev/null || exit 2
+git add -A && git commit -qm "contrato C1"
+C="$T/copia"; git worktree add -q -b copia "$C" || exit 2
+A="$T/ajeno"; mkdir -p "$A"; git -C "$A" init -q
+CA="$T/copia-ajena"; git -C "$A" -c user.email=t@t -c user.name=t commit -q --allow-empty -m a; git -C "$A" worktree add -q -b ca "$CA" || exit 2
+M='gh pr merge 5 --merge'
+printf '{"defecto":"entrega","entrega":["(^|[;&|(]\\\\s*)gh\\\\s+pr\\\\s+merge\\\\b","(^|[;&|(]\\\\s*)git\\\\s+(-C\\\\s+\\\\S+\\\\s+)?push\\\\b[^;&|]*\\\\bmain\\\\b"],"cierre":["^nunca$"]}' > "$ROMPELO_HOME/config/disparo.json"
+# calla <nombre> <cwd> <comando>: la puerta no dice nada
+calla() { local out; out="$(pretool claude c1 Bash "$3" "$2")"; if [ -z "$out" ]; then ok "$1"; else bad "$1 (esperaba silencio)" "$out"; fi; }
+espera_deny "fusionar desde el repo alistado" c1 "$M" claude "$R" "C1"
+espera_deny "fusionar desde una copia de trabajo sin init" c1 "$M" claude "$C" "C1"
+espera_deny "fusionar desde una subcarpeta de la copia" c1 "$M" claude "$C/src" "C1"
+espera_deny "sesión fuera, cd a la copia y fusionar" c1 "cd $C && $M" claude "$T" "C1"
+espera_deny "sesión fuera, cd entre comillas y fusionar" c1 "cd \"$C\"; $M" claude "$T" "C1"
+espera_deny "sesión fuera, subshell con cd" c1 "(cd $C && $M)" claude "$T" "C1"
+espera_deny "sesión fuera, git -C a la copia" c1 "git -C $C push origin main" claude "$T" "C1"
+espera_deny "un cd a otro sitio no sirve de salida" c1 "cd /tmp && $M" claude "$C" "C1"
+espera_deny "un cd con variable se juzga como la sesión" c1 'cd "$X" && gh pr merge 5' claude "$C" "C1"
+calla "copia de un repo sin alistar" "$CA" "$M"
+calla "fuera de todo repo, sin cd" "$T" "$M"
+calla "cd a la copia para leer" "$T" "cd $C && git status"
+calla "en la copia, un comando corriente" "$C" "git status"
+(cd "$C" && "$ROMPELO" init --force --id C2 --check ok >/dev/null && "$ROMPELO" check >/dev/null && "$ROMPELO" close >/dev/null) || bad "la copia no pudo cerrar su contrato"
+calla "copia con SU contrato cerrado: entrega" "$C" "$M"
+calla "sesión fuera, cd a la copia cerrada: entrega" "$T" "cd $C && $M"
+calla "sesión en el repo con contrato abierto, cd a la copia cerrada: manda el de la copia" "$R" "cd $C && $M"
+rm -f "$ROMPELO_HOME/config/disparo.json"; git worktree remove --force "$C"
+
 echo "── init --disparo escribe el campo y lo valida"
 "$ROMPELO" init --force --id D3 --check ok --disparo turno >/dev/null || exit 2
 grep -q '"disparo": "turno"' .rompelo/task.json && ok "init --disparo turno" || bad "init --disparo no escribió el campo"

@@ -180,7 +180,8 @@ permisos diste** (con hora). Es lo que convierte la herramienta en algo que ense
    `git rev-parse`). Un worktree cuenta como raíz aparte: `~/ClaveON_B2C-rediseno` es un
    worktree de `~/ClaveON_B2C` (`git worktree list`; una auditoría del 06-09 lo dio por «no
    git» porque buscaba un directorio `.git`, y en un worktree `.git` es un fichero). Alistar
-   `~/ClaveON_B2C` no cubre al worktree ni al revés.
+   `~/ClaveON_B2C` no cubre al worktree ni al revés para el observador (nivel y perfiles por raíz). Para la
+   puerta sí lo cubre desde el 29-12-2026 (INC-2026-0054).
 
 ## 10. Fuera de este diseño
 
