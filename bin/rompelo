@@ -4082,10 +4082,27 @@ def juicio(root, agente):
     return m, sig, tid
 
 
-def alistado(root):
-    """(True/False, motivo si la allowlist no se puede leer)."""
+def repo_principal(root):
+    """El repositorio del que `root` es una copia de trabajo (`git worktree`), o None. Se lee de sus ficheros, sin lanzar
+    git: el gancho corre en cada orden. Un submódulo también tiene un `.git` fichero, pero sin `commondir`: es otro repo."""
     try:
-        return root in repos_permitidos(), None
+        with open(os.path.join(root, ".git"), encoding="utf-8", errors="surrogateescape") as fh:
+            m = re.match(r"gitdir:\s*(.+?)\s*$", fh.read())
+        propio = os.path.join(root, m.group(1)) if m else ""
+        with open(os.path.join(propio, "commondir"), encoding="utf-8", errors="surrogateescape") as fh:
+            comun = os.path.realpath(os.path.join(propio, fh.read().strip()))
+    except (OSError, ValueError):
+        return None  # un `.git` carpeta (el repositorio mismo), o un fichero que no es de una copia
+    return os.path.dirname(comun) if os.path.basename(comun) == ".git" else None
+
+
+def alistado(root):
+    """(True/False, motivo si la allowlist no se puede leer). Una copia de trabajo de un repo alistado lo está también:
+    hasta el 29-12-2026 la lista iba por carpeta exacta, y fusionar o desplegar desde una copia en la que nadie había
+    hecho `init` pasaba sin que la puerta dijera nada (INC-2026-0054)."""
+    try:
+        lista = repos_permitidos()
+        return root in lista or repo_principal(root) in lista, None
     except ValueError as exc:
         return None, _("no puedo leer la allowlist ({exc}): no sé si este repo está alistado. Arréglala o quítala; hasta entonces no doy ninguna tarea por terminada.", exc=str(exc))
 
@@ -4094,6 +4111,39 @@ def salida_deny(texto):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": texto}}, ensure_ascii=False))
     return 0
+
+
+def raiz_de_la_entrega(ent, cwd, root):
+    """El repo que hay que juzgar: donde se ejecuta la entrega, no donde está la sesión. `cd ~/repo && gh pr merge 5` y
+    `git -C ~/repo push origin main` entregan en ~/repo aunque la sesión esté en otra carpeta. Solo se cambia de repo si
+    el de destino está alistado y la carpeta va escrita (`~`, `$HOME` o la ruta): con cualquier otra cosa se juzga el de
+    la sesión, como siempre, para que un `cd /tmp &&` delante no sirva de salida."""
+    ti = ent.get("tool_input") if isinstance(ent.get("tool_input"), dict) else {}
+    cmd = str(ti.get("command") or "")
+    if not re.search(r"(?<![\w-])(?:cd|pushd|-C)\s", cmd):
+        return root
+    d = cwd
+    for t, _cuerpos, _sust in _frases(cmd) or []:
+        w, a, _nombres = _orden(t.strip().lstrip("({ "))
+        a = [x for x in a if x != "--"]
+        en = a[0] if w in ("cd", "pushd") and len(a) == 1 else a[1] if w == "git" and len(a) > 2 and a[0] == "-C" else None
+        donde = d
+        if en is not None:
+            en = re.sub(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)", lambda _m: os.path.expanduser("~"), en.rstrip(")"))
+            donde = os.path.join(d, en)
+            if "$" in en or "`" in en or not os.path.isdir(donde):
+                donde = d
+            elif w != "git":
+                d = donde
+        if donde == cwd:
+            continue
+        destino = raiz_repo_rapida(donde)
+        try:
+            if destino and alistado(destino)[0] and es_entrega(t, config_disparo(destino)):
+                return destino
+        except ValueError:
+            return destino  # su configuración no se lee: que lo diga la puerta, que falla cerrada
+    return root
 
 
 def hook_pretool(agente, ent, root):
@@ -4195,9 +4245,11 @@ def cmd_hook(agente, args):
     cwd = ent.get("cwd") or os.getcwd()
     sid = re.sub(r"[^A-Za-z0-9._-]", "_", str(ent.get("session_id") or "nosession"))
     root = raiz_repo(cwd)
-    if not root:
-        return 0  # cwd sin git: no hay tarea que juzgar
     evento = str(ent.get("hook_event_name") or "Stop")
+    if evento == "PreToolUse":
+        root = raiz_de_la_entrega(ent, cwd, root)
+    if not root:
+        return 0  # ni la carpeta de la sesión ni la de la entrega son un repo: no hay tarea que juzgar
     if evento == "PreToolUse":
         return hook_pretool(agente, ent, root)
     if evento == "UserPromptSubmit":

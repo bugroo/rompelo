@@ -5,6 +5,12 @@ no verificado de cada versión está en el relevo enlazado.
 
 ## Sin publicar
 
+- **29-12-2026 · la puerta también mira en las copias de trabajo y donde se ejecuta la entrega (INC-2026-0054).** La
+  allowlist iba por carpeta exacta: `gh pr merge` o un despliegue desde un `git worktree` nuevo de un repo alistado
+  pasaban en silencio. Ahora la copia cuenta como su repo, y `cd repo && …` o `git -C repo …` se juzgan en ese repo
+  aunque la sesión esté en otra carpeta. Un `cd` a un sitio sin alistar no libra de nada. Lo que sigue sin verse:
+  `gh pr merge N --repo X` lanzado desde fuera de todo repositorio; eso lo cubre la regla de rama de GitHub.
+
 - **24-12-2026 · el contrato en conflicto de git: rompelo lo reconoce y `rompelo contrato --mio` lo resuelve.** El
   contrato viaja en la rama; dos ramas que lo abren y lo commitean chocan al juntarse y git deja las dos versiones
   dentro de `.rompelo/task.json`. Medido en un repositorio real con `git merge-tree` sobre los dos padres de cada
